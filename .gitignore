@@ -1,0 +1,52 @@
+# MatrixCore - Git ignore configuration
+
+# Simulation and build artifacts
+build/
+*.vvp
+*.vcd
+*.fst
+*.wdb
+*.log
+
+# Vivado generated files
+.Xil/
+*.cache/
+*.runs/
+*.sim/
+*.hw/
+*.gen/
+*.ip_user_files/
+*.jou
+*.bit
+*.dcp
+*.str
+*.xpr
+*.backup
+
+# Python generated files
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Generated verification outputs
+reports/verification/regression/
+reports/verification/uart/
+reports/waveforms/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Credentials and sensitive files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
