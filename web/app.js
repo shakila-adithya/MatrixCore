@@ -10,15 +10,15 @@
 
   //            cloud humid temp wind
   const W1 = [
-    [ 2,  1,  0,  0],   // Rain clouds: cloudy and humid
-    [ 0,  2, -1,  0],   // Damp air:    humid and cool
-    [ 1,  0,  0,  2],   // Stormy:      cloudy and windy
-    [-2, -1,  1,  0],   // Nice day:    clear, dry and warm
+    [ 2,  2, -1,  1],   // Rain clouds: cloudy, humid, cool, a little windy
+    [ 1,  2, -2, -1],   // Damp air:    humid and cool, calm
+    [ 2, -1, -1,  3],   // Stormy:      cloudy and very windy
+    [-2, -1,  2, -1],   // Nice day:    clear, dry, warm and calm
   ];
   //            rain damp storm nice
   const W2 = [
-    [ 2,  1,  1,  0],   // Take umbrella:  backed by rain, damp air and storm
-    [ 0,  0,  0,  2],   // Leave it home:  backed by a nice day
+    [ 3,  2,  2, -1],   // Take umbrella:  rain, damp air and storm; a nice day lowers it
+    [-1, -1, -1,  2],   // Leave it home:  a nice day; rain, damp air and storm lower it
     [ 0,  0,  0,  0],   // padding: the engine works on 4x4
     [ 0,  0,  0,  0],
   ];
