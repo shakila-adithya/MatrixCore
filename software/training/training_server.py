@@ -30,7 +30,7 @@ import quantise_for_inference as quant  # noqa: E402
 fp, nc = host.fp, host.nc
 WEB = Path(__file__).resolve().parents[2] / 'web'
 MAX_EPOCHS = 500
-CPU_EPOCH_SECONDS = 0.03   # the model is fast; slow it a little so progress can be watched
+CPU_EPOCH_SECONDS = 0.0    # optional pause per epoch (tests use it to keep a training running)
 
 
 class Busy(Exception):
@@ -39,6 +39,33 @@ class Busy(Exception):
 
 def copy_net(net):
     return {k: [list(r) if isinstance(r, list) else r for r in v] for k, v in net.items()}
+
+
+def snapshot(net, epoch, split):
+    """The network after `epoch` epochs, with its accuracy and its error on the training flowers.
+    loss = mean squared error between the outputs and the one-hot target, in real units."""
+    train_set, test_set = split
+    loss = 0
+    for x, label in train_set:
+        y = fp.forward(net, x)['y']
+        loss += sum((v - (fp.TARGET if k == label else 0)) ** 2 for k, v in enumerate(y))
+    snap = copy_net(net)
+    snap.update(epoch=epoch, train_hits=fp.accuracy(net, train_set)[0],
+                test_hits=fp.accuracy(net, test_set)[0],
+                loss=round(loss / len(train_set) / fp.TARGET ** 2, 4))
+    return snap
+
+
+def train_with_history(seed, epochs, split, on_epoch=None):
+    """Train with the model and record the network after every epoch (epoch 0 = random start)."""
+    history = [snapshot(fp.initial_weights(seed), 0, split)]
+
+    def record(epoch, net):
+        history.append(snapshot(net, epoch, split))
+        if on_epoch:
+            on_epoch(epoch, net)
+    net = fp.train(seed, epochs, split, record)
+    return net, history
 
 
 class TrainingService:
@@ -58,11 +85,14 @@ class TrainingService:
     @staticmethod
     def _fresh():
         return {'phase': 'idle', 'epoch': 0, 'epochs': 0, 'seed': None, 'train_hits': None,
-                'test_hits': None, 'initial': None, 'net': None, 'matches': None, 'error': None}
+                'test_hits': None, 'initial': None, 'net': None, 'matches': None, 'error': None,
+                'seconds': None, 'history': None, 'test_results': None}
 
     def status(self):
         with self.lock:
             out = dict(self.state)
+        if out['phase'] != 'done':
+            out.pop('history'), out.pop('test_results')   # only sent once, when training is over
         out.update(backend=self.backend, train_total=len(self.split[0]), test_total=len(self.split[1]))
         return out
 
@@ -90,15 +120,24 @@ class TrainingService:
             if self.board:
                 self._run_board(seed, epochs)
             else:
-                net = fp.train(seed, epochs, self.split,
-                               lambda e, n: (self._set(epoch=e), time.sleep(CPU_EPOCH_SECONDS)))
+                begin = time.perf_counter()
+                net, history = train_with_history(
+                    seed, epochs, self.split,
+                    lambda e, n: (self._set(epoch=e), time.sleep(CPU_EPOCH_SECONDS)))
                 self.net = net
                 self._set(train_hits=fp.accuracy(net, train_set)[0], test_hits=fp.accuracy(net, test_set)[0],
-                          net=copy_net(net), matches=None, phase='done')
+                          net=copy_net(net), matches=None, seconds=round(time.perf_counter() - begin, 3),
+                          history=history, test_results=self._test_results(net), phase='done')
         except Exception as e:  # shown on the page
             self._set(phase='error', error=str(e))
 
+    def _test_results(self, net):
+        """What the trained network says about each of the 30 test flowers."""
+        return [{'x': list(x), 'label': label, 'pred': fp.forward(net, x)['decision']}
+                for x, label in self.split[1]]
+
     def _run_board(self, seed, epochs):
+        begin = time.perf_counter()
         with self.board_lock:
             self.board.call(host.train_request(seed, epochs))
             while True:
@@ -108,10 +147,16 @@ class TrainingService:
                     break
                 time.sleep(0.02)
             learned = host.decode_dump(self.board.call(host.request(host.CMD_DUMP))[1])
-        expected = fp.train(seed, epochs, self.split)
+        seconds = round(time.perf_counter() - begin, 3)
+        # The chip is done in milliseconds. For the page's slowed-down playback the same training
+        # is replayed epoch by epoch with the Python model; the chip's final weights must equal it.
+        expected, history = train_with_history(seed, epochs, self.split)
+        results = self._test_results(learned)
+        replay_ok = (learned == expected and
+                     sum(r['pred'] == r['label'] for r in results) == status['test_hits'])
         self.net = learned
         self._set(train_hits=status['train_hits'], test_hits=status['test_hits'], net=copy_net(learned),
-                  matches=(learned == expected), phase='done')
+                  matches=replay_ok, seconds=seconds, history=history, test_results=results, phase='done')
 
     def trained_model(self):
         """The learned weights as a Mode 1 model (8-bit), plus how well the conversion went."""

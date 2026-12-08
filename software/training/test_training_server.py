@@ -104,6 +104,32 @@ class ModelBackend(unittest.TestCase):
             self.service.classify([0, 0, 0, 0])
         wait_for(self.service, 'done')
 
+    def test_history_for_the_playback(self):
+        srv.CPU_EPOCH_SECONDS = 0.01
+        self.service.start(0xACE1, 40)
+        running = self.service.status()
+        self.assertNotIn('history', running)          # only sent once training is over
+        self.assertNotIn('test_results', running)
+        srv.CPU_EPOCH_SECONDS = 0
+        st = wait_for(self.service, 'done')
+        h = st['history']
+        self.assertEqual([e['epoch'] for e in h], list(range(41)))
+        self.assertEqual({k: h[0][k] for k in ('w1', 'b1', 'w2', 'b2')}, fp.initial_weights(0xACE1))
+        self.assertEqual({k: h[-1][k] for k in ('w1', 'b1', 'w2', 'b2')}, st['net'])
+        self.assertEqual(h[-1]['test_hits'], st['test_hits'])
+        self.assertEqual(h[-1]['train_hits'], st['train_hits'])
+        self.assertLess(h[-1]['loss'], h[0]['loss'])
+        self.assertGreater(h[-1]['train_hits'], h[0]['train_hits'])
+        self.assertGreater(st['seconds'], 0)
+
+    def test_every_test_flower_has_a_result_that_adds_up(self):
+        self.service.start(0xACE1, 100)
+        st = wait_for(self.service, 'done')
+        results = st['test_results']
+        self.assertEqual(len(results), 30)
+        self.assertEqual(sum(r['pred'] == r['label'] for r in results), st['test_hits'])
+        self.assertTrue(all(len(r['x']) == 4 and r['label'] in (0, 1, 2) for r in results))
+
     def test_trained_model_for_the_systolic_view(self):
         with self.assertRaisesRegex(ValueError, 'train the network first'):
             self.service.trained_model()
@@ -135,6 +161,8 @@ class BoardBackend(unittest.TestCase):
         self.assertEqual(st['backend'], 'fpga')
         self.assertTrue(st['matches'])
         self.assertEqual((st['train_hits'], st['test_hits']), (117, 29))
+        self.assertEqual(len(st['history']), 101)
+        self.assertEqual(len(st['test_results']), 30)
         self.assertLess(self.chip.log.index(host.CMD_DUMP), len(self.chip.log))
         # the weights are only read after the chip stopped working
         last_status = len(self.chip.log) - 1 - self.chip.log[::-1].index(host.CMD_STATUS)
@@ -164,6 +192,43 @@ class BoardBackend(unittest.TestCase):
         self.service.start(0xACE1, 10)
         st = wait_for(self.service, 'error')
         self.assertIn('Received 0/3 bytes', st['error'])
+
+
+class PageMathAgrees(unittest.TestCase):
+    def test_the_javascript_forward_pass_gives_the_same_integers(self):
+        import shutil
+        import subprocess
+        if not shutil.which('node'):
+            self.skipTest('node is not installed')
+        split = fp.load_split()
+        cases = []
+        for seed, epochs in ((0xACE1, 1), (0xACE1, 100), (0x1234, 30)):
+            net = fp.train(seed, epochs, split)
+            inputs = [x for x, _ in split[1][::3]] + [[127, -128, 127, -128], [-128, 127, -128, 127], [0, 0, 0, 0]]
+            for x in inputs:
+                f = fp.forward(net, x)
+                cases.append({'net': net, 'x': list(x),
+                              'expected': {'h': f['h'], 'acc2': f['acc2'], 'decision': f['decision']}})
+        out = subprocess.run(['node', str(Path(__file__).with_name('js_forward_check.js'))],
+                             input=json.dumps({'cases': cases}), capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(json.loads(out.stdout)['bad'], 0)
+
+    def test_blend_rounds_to_whole_numbers_and_hits_both_ends(self):
+        import shutil
+        import subprocess
+        if not shutil.which('node'):
+            self.skipTest('node is not installed')
+        a, b = fp.initial_weights(1), fp.initial_weights(2)
+        script = ("const m=require(process.argv[1]);const [a,b]=JSON.parse(process.argv[2]);"
+                  "console.log(JSON.stringify([m.blend(a,b,0),m.blend(a,b,1),m.blend(a,b,0.5)]));")
+        out = subprocess.run(['node', '-e', script, str(srv.WEB / 'trainer_math.js'), json.dumps([a, b])],
+                             capture_output=True, text=True)
+        start, end, mid = json.loads(out.stdout)
+        self.assertEqual(start, a)
+        self.assertEqual(end, b)
+        flat = [w for r in mid['w1'] for w in r]
+        self.assertTrue(all(isinstance(w, int) for w in flat))
 
 
 class PageAgrees(unittest.TestCase):

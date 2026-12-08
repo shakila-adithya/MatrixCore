@@ -245,11 +245,60 @@
     parseSeed();
   };
 
+  // ---- chart --------------------------------------------------------------------------
+  const CH = { x0: 24, x1: 314, y0: 6, y1: 56 };
+  const chart = $("chart");
+  let chartParts = null;
+  function buildChart(epochs, hist) {
+    chart.innerHTML = "";
+    [0, 50, 100].forEach(p => {
+      const y = CH.y1 - (CH.y1 - CH.y0) * p / 100;
+      el("line", { x1: CH.x0, x2: CH.x1, y1: y, y2: y, class: "grid" }, chart);
+      const tx = el("text", { x: CH.x0 - 3, y: y + 3, "text-anchor": "end" }, chart); tx.textContent = `${p}%`;
+    });
+    const t = el("text", { x: CH.x0, y: 67 }, chart); t.textContent = "epoch 0";
+    const t2 = el("text", { x: CH.x1, y: 67, "text-anchor": "end" }, chart); t2.textContent = `${epochs}`;
+    chartParts = {
+      epochs, maxLoss: Math.max(1e-9, ...hist.map(h => h.loss)),
+      train: el("polyline", { class: "trainLine" }, chart),
+      test: el("polyline", { class: "testLine" }, chart),
+      loss: el("polyline", { class: "lossLine" }, chart),
+      cursor: el("line", { class: "cursor", y1: CH.y0, y2: CH.y1 }, chart),
+    };
+  }
+  function drawChart(hist, upto, trainTotal, testTotal) {
+    const c = chartParts;
+    const X = e => CH.x0 + (CH.x1 - CH.x0) * e / c.epochs;
+    const Y = f => CH.y1 - (CH.y1 - CH.y0) * f;
+    const pts = fn => hist.slice(0, upto + 1).map((h, e) => `${X(e).toFixed(1)},${Y(fn(h)).toFixed(1)}`).join(" ");
+    c.train.setAttribute("points", pts(h => h.train_hits / trainTotal));
+    c.test.setAttribute("points", pts(h => h.test_hits / testTotal));
+    c.loss.setAttribute("points", pts(h => h.loss / c.maxLoss));
+    c.cursor.setAttribute("x1", X(upto)); c.cursor.setAttribute("x2", X(upto));
+  }
+
+  // ---- test flowers -------------------------------------------------------------------
+  function buildDots(results) {
+    $("dots").innerHTML = "";
+    return results.map(r => {
+      const d = document.createElement("span");
+      d.className = `dot s${r.label}`;
+      d.title = `${CLASSES[r.label]} flower`;
+      $("dots").appendChild(d);
+      return d;
+    });
+  }
+
+  // ---- training state -----------------------------------------------------------------
+  let playId = 0;
+  let skipNow = null;
+
   function render(st) {
     const bar = st.epochs ? Math.min(100, (100 * st.epoch) / st.epochs) : 0;
     $("bar").style.width = `${st.phase === "done" ? 100 : bar}%`;
     $("epochText").textContent = `Epoch ${st.epoch} of ${st.epochs || $("epochs").value}`;
     if (st.phase === "running") {
+      $("bar").parentNode.classList.add("working");
       markStep(st.epoch === 0 ? 0 : 1);
       title(st.epoch === 0 ? "Random start" : "Learning");
       say(st.epoch === 0 ? "The chip draws random weights.\nNothing is learned yet."
@@ -257,38 +306,112 @@
     }
   }
 
-  function onDone(st) {
+  function finish(st) {
     trained = true;
     trainBtn.disabled = false;
     trainBtn.textContent = trainLabel();
-    $("trainHits").textContent = pct(st.train_hits, st.train_total);
-    $("testHits").textContent = pct(st.test_hits, st.test_total);
-    const b = $("badgeB");
-    if (st.matches === true) { b.textContent = "computed on FPGA · weights match the model"; b.className = "badge ok"; }
-    else if (st.matches === false) { b.textContent = "computed on FPGA · MISMATCH with the model"; b.className = "badge bad"; }
+    $("bar").parentNode.classList.remove("working");
+    $("skipBtn").hidden = true;
     watch.classList.remove("disabled");
     watch.removeAttribute("aria-disabled");
     watch.title = "The learned weights, converted to 8 bit, in the systolic animation";
-    markStep(2);
-    title("Trained");
-    say(`The chip got ${st.test_hits} of ${st.test_total} new flowers right.\nThe lines now show what it learned.`);
-    note((st.matches === true ? "The weights were read back from the chip and are identical to the Python model. " : "") +
-         "Move the sliders to classify a flower.");
-    finalNet = st.net;
-    weightScale = Math.max(maxWeight(initialNet), maxWeight(finalNet));
-    morph(initialNet, finalNet);
-    classifyTimer = setTimeout(classify, 1500);
+    classifyTimer = setTimeout(classify, 600);
   }
+
+  // The chip finishes in milliseconds, far too fast to watch. So the page replays the same
+  // training epoch by epoch (history comes from the Python model of the chip) at a pace
+  // that can be followed. The final weights are the chip's own when a board is connected.
+  function play(st, instant) {
+    const id = ++playId;
+    const hist = st.history, E = hist.length - 1;
+    const results = st.test_results;
+    const flower = () => x.slice();
+    weightScale = TrainerMath.maxWeight(hist);
+    buildChart(E, hist);
+    $("chartBox").hidden = false; $("sayB").hidden = true;
+    $("testStrip").hidden = false;
+    const dots = buildDots(results);
+    $("stripCount").textContent = "";
+    const where = st.matches === true ? "The final weights are the chip's own, and match the model."
+      : st.matches === false ? "Warning: the chip's weights differ from the model."
+      : "Computed by the Python model of the chip.";
+    const b = $("badgeB");
+    if (st.matches === true) { b.textContent = "computed on FPGA · weights match the model"; b.className = "badge ok"; }
+    else if (st.matches === false) { b.textContent = "computed on FPGA · MISMATCH with the model"; b.className = "badge bad"; }
+
+    const showEpoch = (pos) => {
+      const e = Math.min(E, Math.floor(pos));
+      const net = TrainerMath.blend(hist[e], hist[Math.min(E, e + 1)], pos - e);
+      drawNetwork(net);
+      const f = TrainerMath.forward(net, flower());
+      f.h.forEach((v, i) => showNode(1, i, v, 150));
+      f.sums.forEach((v, k) => showNode(2, k, v, 6000));
+      nodes[2].forEach((n, k) => n.ring.setAttribute("opacity", k === f.decision ? 1 : 0));
+      outTags.forEach((t, k) => t.classList.toggle("win", k === f.decision));
+      drawChart(hist, e, st.train_total, st.test_total);
+      const h = hist[e];
+      $("epochText").textContent = `Epoch ${e} of ${E}`;
+      $("bar").style.width = `${100 * e / E}%`;
+      $("trainHits").textContent = pct(h.train_hits, st.train_total);
+      $("testHits").textContent = pct(h.test_hits, st.test_total);
+    };
+
+    const reveal = () => {
+      if (id !== playId) return;
+      markStep(2); title("Testing");
+      note("Now the 30 flowers it never saw, one by one.");
+      let n = 0, right = 0;
+      const step = () => {
+        if (id !== playId) return;
+        if (n >= results.length) {
+          markStep(3); title(`Result: ${right} of ${results.length} right`);
+          $("sayB").hidden = false; $("chartBox").hidden = true;
+          say(`The chip got ${right} of ${results.length} new flowers right.\nFilled = right, orange ring = wrong.`);
+          note(`${where} Training took ${st.seconds}s${info && info.backend === "fpga" ? " on the board" : ""}; the replay is slowed down. Move the sliders to classify a flower.`);
+          finish(st);
+          return;
+        }
+        const r = results[n], ok = r.pred === r.label;
+        dots[n].classList.add(ok ? "right" : "wrong");
+        if (ok) right++;
+        $("stripCount").textContent = `${right} / ${n + 1} right`;
+        n++;
+        setTimeout(step, instant ? 0 : 90);
+      };
+      step();
+    };
+
+    markStep(1); title("Learning");
+    note("Slowed-down replay: the chip itself needs only milliseconds.");
+    say("");
+    if (instant) { showEpoch(E); reveal(); return; }
+
+    $("skipBtn").hidden = false;
+    const total = clampInt(E * 45, 3000, 8000);
+    const start = performance.now();
+    let done = false;
+    const end = () => { if (done) return; done = true; $("skipBtn").hidden = true; skipNow = null; showEpoch(E); reveal(); };
+    skipNow = end;
+    const frame = now => {
+      if (id !== playId || done) return;
+      const t = Math.min(1, (now - start) / total);
+      showEpoch(E * t);
+      if (t < 1) requestAnimationFrame(frame); else end();
+    };
+    requestAnimationFrame(frame);
+  }
+  $("skipBtn").onclick = () => skipNow && skipNow();
 
   async function refresh() {
     try {
       const st = await api("/status");
-      if (st.initial && !initialNet) { initialNet = st.initial; weightScale = maxWeight(initialNet) ; drawNetwork(initialNet); }
+      if (st.initial && !initialNet) { initialNet = st.initial; weightScale = maxWeight(initialNet); drawNetwork(initialNet); }
       render(st);
-      if (st.phase === "done") { clearInterval(poll); poll = null; onDone(st); }
+      if (st.phase === "done") { clearInterval(poll); poll = null; play(st, false); }
       if (st.phase === "error") {
         clearInterval(poll); poll = null;
         trainBtn.disabled = false; trainBtn.textContent = trainLabel();
+        $("bar").parentNode.classList.remove("working");
         title("Problem"); say("Training did not finish."); note(st.error, true);
       }
     } catch (e) {
@@ -306,9 +429,10 @@
     if (seed === null || epochs === null) { note("Seed: 1 to 65535 (or 0x0001 to 0xFFFF). Epochs: 1 to 500.", true); return; }
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
-    trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId;
+    trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId; ++playId; skipNow = null;
     watch.classList.add("disabled"); watch.setAttribute("aria-disabled", "true"); watch.title = "Train first";
     resetNodes(); drawBlank();
+    $("chartBox").hidden = true; $("sayB").hidden = false; $("testStrip").hidden = true; $("skipBtn").hidden = true;
     $("trainHits").textContent = "–"; $("testHits").textContent = "–";
     $("badgeB").className = "badge";
     $("badgeB").textContent = backendName();
@@ -360,9 +484,8 @@
       } else if (st.phase === "done") {
         $("seed").value = "0x" + st.seed.toString(16).toUpperCase().padStart(4, "0");
         $("epochs").value = st.epochs;
-        initialNet = st.initial;
-        render(st);
-        onDone(st);
+        $("netNote").textContent = `seed 0x${st.seed.toString(16).toUpperCase().padStart(4, "0")}`;
+        play(st, true);
       }
     } catch (e) { /* nothing to restore */ }
   }

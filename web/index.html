@@ -81,11 +81,17 @@
     <section class="stage">
       <div class="card diagram">
         <svg id="netB" viewBox="0 0 760 420" role="img" aria-label="Network whose weights the FPGA learns"></svg>
+        <div id="testStrip" class="testStrip" hidden>
+          <span class="stripLabel">30 test flowers it never trained on</span>
+          <div id="dots" class="dots" aria-hidden="true"></div>
+          <b id="stripCount" class="stripCount"></b>
+        </div>
         <ul class="legend">
           <li><i class="swatch pos"></i>Boosts the next neuron</li>
           <li><i class="swatch neg"></i>Reduces it</li>
           <li>Thicker line = stronger</li>
           <li id="netNote"></li>
+          <li><button id="skipBtn" class="ghost small" hidden>Skip animation</button></li>
           <li><a id="watchBtn" class="linkButton disabled" href="/?trained" aria-disabled="true" title="Train first">Watch it run (systolic view)</a></li>
         </ul>
       </div>
@@ -100,6 +106,10 @@
 
         <h2 id="titleB">Ready</h2>
         <p id="sayB" class="say"></p>
+        <div id="chartBox" class="chartBox" hidden>
+          <svg id="chart" viewBox="0 0 320 70" role="img" aria-label="Accuracy and error at every epoch"></svg>
+          <div class="chartKey"><span><i class="k train"></i>training flowers right</span><span><i class="k test"></i>test flowers right</span><span><i class="k loss"></i>error</span></div>
+        </div>
 
         <div class="results">
           <div class="progressRow">
@@ -131,6 +141,7 @@
   </div>
 </main>
 <script src="model.js"></script>
+<script src="trainer_math.js"></script>
 <script src="loader.js"></script>
 </body>
 </html>
