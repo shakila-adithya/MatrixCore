@@ -1,12 +1,12 @@
-"""Tests for neuralcore_host. Run: python software/test_neuralcore_host.py"""
+"""Tests for run_inference. Run: python software/inference/test_run_inference.py"""
 import csv
 import struct
 import unittest
 from pathlib import Path
 
-import neuralcore_host as nc
+import run_inference as nc
 
-IRIS_CSV = Path(__file__).resolve().parent.parent / 'training' / 'iris.csv'
+IRIS_CSV = Path(__file__).resolve().parents[2] / 'training' / 'pc_trainer' / 'iris.csv'
 
 
 def fake_response(hidden, scores, decision):

@@ -28,8 +28,8 @@ run_test tb_uart_rx_advanced \
 
 # Matrix-only Python host (kept as a standalone tool)
 echo "Running Python matrix reference test"
-python3 software/matrixcore_host.py \
-    --input software/example.json --relu \
+python3 software/matrix_only/matrixcore_host.py \
+    --input software/matrix_only/example.json --relu \
     2>&1 | tee "$LOG/python_reference.log"
 
 grep -Fxq \
@@ -42,11 +42,11 @@ grep -Fxq \
 
 echo "PASS: Python reference and ReLU"
 
-# Neural network
-bash scripts/run_nn_verification.sh
+# Mode A: pretrained network
+bash scripts/run_inference_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "Matrix and UART suites: 5/5, neural network suites: 4/4"
+echo "Matrix and UART suites: 5/5, inference suites: 4/4"
 echo "Logs: $LOG"
 echo "========================================"

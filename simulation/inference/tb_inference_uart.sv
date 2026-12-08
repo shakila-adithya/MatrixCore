@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
-// End-to-end test of neuralcore_top through its UART pins, checked against the Python model
+// End-to-end test of inference_top through its UART pins, checked against the Python model
 // (nn_vectors_pkg holds the expected hidden values, scores and class for every input).
 //
 // A scaled-down clock keeps the timeout short: 1 MHz clock, 10 kbaud (100 clocks per bit),
 // timeout = CLK_HZ/10 = 100 000 clocks.
-module tb_neuralcore_uart;
+module tb_inference_uart;
     import nn_vectors_pkg::*;
 
     localparam CLK_HZ = 1000000;
@@ -23,7 +23,7 @@ module tb_neuralcore_uart;
     wire tx;
     wire [2:0] led;
 
-    neuralcore_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(2)) dut (
+    inference_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(2)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
         .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led)
     );
@@ -188,7 +188,7 @@ module tb_neuralcore_uart;
             check_response(index);
         end
 
-        $display("ALL NEURALCORE UART TESTS PASSED: %0d requests answered", requests);
+        $display("ALL INFERENCE UART TESTS PASSED: %0d requests answered", requests);
         $finish;
     end
 

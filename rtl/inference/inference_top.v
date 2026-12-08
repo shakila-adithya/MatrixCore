@@ -11,7 +11,7 @@
 //
 // ENGINE picks the matrix architecture: 0 sequential, 1 parallel, 2 systolic.
 // LED[0] busy, LED[1] last request succeeded, LED[2] last request failed.
-module neuralcore_top #(
+module inference_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200,
     parameter ENGINE = 2

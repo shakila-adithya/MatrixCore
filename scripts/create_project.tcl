@@ -1,29 +1,50 @@
-# Run from any working directory: vivado -mode batch -source scripts/create_project.tcl
-# Optional Tcl argument: sequential | parallel | systolic (matrix engine inside the network)
+# Run from any working directory:
+#   vivado -mode batch -source scripts/create_project.tcl -tclargs <mode> <engine>
+#
+#   mode    inference  Mode A: the pretrained network (default)
+#           training   Mode B: the network that trains itself on the chip
+#   engine  sequential | parallel | systolic   (matrix engine of Mode A; default systolic)
+#
+# Example: vivado -mode batch -source scripts/create_project.tcl -tclargs inference systolic
 set root [file normalize [file join [file dirname [info script]] ..]]
-set arch systolic
-if {[info exists argv] && [llength $argv] > 0} {set arch [lindex $argv 0]}
 set engines [dict create sequential 0 parallel 1 systolic 2]
-if {![dict exists $engines $arch]} {error "Select sequential, parallel, or systolic"}
-set out [file join $root build $arch]
+set tops [dict create inference inference_top training training_top]
+set mode inference
+set arch systolic
+set args {}
+if {[info exists argv]} {set args $argv}
+foreach a $args {
+    if {[dict exists $tops $a]} {set mode $a} elseif {[dict exists $engines $a]} {set arch $a} else {
+        error "Unknown argument '$a'. Use inference|training and sequential|parallel|systolic"
+    }
+}
+set name $mode
+if {$mode eq "inference"} {set name inference_$arch}
+set out [file join $root build $name]
 if {[file exists [file join $out MatrixCore.xpr]]} {error "Project exists: $out. Open it or rename the build folder."}
 if {[llength [get_parts -quiet xc7a100tcsg324-1]] == 0} {error "Install Artix-7 device support first."}
 create_project MatrixCore $out -part xc7a100tcsg324-1
 set_property target_language Verilog [current_project]
-# rtl/ is split into subfolders by role. Collect every .v file below it.
-proc rtl_files {dir} {
-    set files [glob -nocomplain -directory $dir *.v]
+# Collect every .v file below a folder.
+proc files_below {dir pattern} {
+    set files [glob -nocomplain -directory $dir $pattern]
     foreach sub [glob -nocomplain -type d -directory $dir *] {
-        lappend files {*}[rtl_files $sub]
+        lappend files {*}[files_below $sub $pattern]
     }
     return $files
 }
-add_files -fileset sources_1 [rtl_files [file join $root rtl]]
+# rtl/shared is used by both modes; the chosen mode adds its own folder.
+add_files -fileset sources_1 [files_below [file join $root rtl shared] *.v]
+add_files -fileset sources_1 [files_below [file join $root rtl $mode] *.v]
 add_files -fileset constrs_1 [file join $root constraints nexys_a7_100t.xdc]
-add_files -fileset sim_1 [glob [file join $root simulation *.sv]]
-set_property top neuralcore_top [get_filesets sources_1]
-set_property generic "ENGINE=[dict get $engines $arch]" [get_filesets sources_1]
-set_property top tb_nn_inference_core [get_filesets sim_1]
+add_files -fileset sim_1 [files_below [file join $root simulation] *.sv]
+set_property top [dict get $tops $mode] [get_filesets sources_1]
+if {$mode eq "inference"} {
+    set_property generic "ENGINE=[dict get $engines $arch]" [get_filesets sources_1]
+    set_property top tb_nn_inference_core [get_filesets sim_1]
+} else {
+    set_property top tb_training_uart [get_filesets sim_1]
+}
 set_property xsim.simulate.runtime 0ns [get_filesets sim_1]
 update_compile_order -fileset sources_1
 update_compile_order -fileset sim_1

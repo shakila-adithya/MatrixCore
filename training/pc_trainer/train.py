@@ -1,8 +1,8 @@
 """Train a small neural network on the iris data, quantise it to int8, and export it.
 
-    python training/train.py
+    python training/pc_trainer/train.py
 
-Pure Python standard library. Writes software/nn_model.json, the model that the Verilog
+Pure Python standard library. Writes software/inference/nn_model.json, the model that the Verilog
 weights, the web page and the test vectors are all generated from
 (run scripts/generate_nn_artifacts.py afterwards).
 
@@ -16,12 +16,12 @@ import statistics
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'software'))
-import neuralcore_host as nc  # noqa: E402  the integer reference model
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / 'software' / 'inference'))
+import run_inference as nc  # noqa: E402  the integer reference model
 
-DATA_FILE = ROOT / 'training' / 'iris.csv'
-MODEL_FILE = ROOT / 'software' / 'nn_model.json'
+DATA_FILE = ROOT / 'training' / 'pc_trainer' / 'iris.csv'
+MODEL_FILE = ROOT / 'software' / 'inference' / 'nn_model.json'
 
 SEED = 7
 TEST_PER_CLASS = 10          # 30 of the 150 flowers are kept for testing

@@ -11,9 +11,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import neuralcore_host as nc  # noqa: E402
+import run_inference as nc  # noqa: E402
 
-WEB = Path(__file__).resolve().parent.parent / 'web'
+WEB = Path(__file__).resolve().parent.parent.parent / 'web'
 COMPARED = ('hidden', 'scores', 'decision')
 
 

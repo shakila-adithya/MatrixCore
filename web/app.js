@@ -1,7 +1,7 @@
 (() => {
   // ---- The network: 4 measurements -> 4 hidden neurons (ReLU) -> 3 species ----
   // Everything about the model (weights, biases, scaling, names, accuracy) comes from
-  // model.js, which is generated from software/nn_model.json. Both weight matrices are
+  // model.js, which is generated from software/inference/nn_model.json. Both weight matrices are
   // padded to 4x4, the size MatrixCore works on.
   const M = NN_MODEL;
   const INPUTS = M.features.map(f => f.name);
@@ -16,7 +16,7 @@
   const weights = [W1, W2];
 
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  // Same arithmetic as quantize_features in software/neuralcore_host.py.
+  // Same arithmetic as quantize_features in software/inference/run_inference.py.
   const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
 
   let raw = M.examples[1].features.slice();     // measurements in cm
