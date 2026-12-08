@@ -134,7 +134,8 @@ Weights are 16-bit with 8 fraction bits, so tiny updates are not lost. Random st
 
 ```bash
 bash scripts/run_training_verification.sh
-python software/training/train_on_fpga.py                  # the Python model of the chip
+python software/training/train_on_fpga.py                  # the Python model of the chip, in the terminal
+python software/training/training_server.py                # the same, with the web page (below)
 ```
 
 **On the Nexys A7-100T** (same pins and constraints as Mode A):
@@ -148,6 +149,19 @@ python software/training/train_on_fpga.py --port COM5
 ```
 
 The script starts training, prints the epoch counter, shows how many flowers the chip got right (training and test), reads the learned weights back, classifies the made-up flower 6.1, 2.8, 4.6, 1.4 cm, and ends with `PASS: the chip trained itself and matches the Python model exactly`. It takes about a second. Use `--seed` to start from different random weights (the result then differs, and is compared with the model for that seed).
+
+**The web page for Mode B** is the same page with a mode switch (top right). Start the training server, open http://localhost:8000, and use the buttons:
+
+```bash
+python software/training/training_server.py                # Python model of the chip
+python software/training/training_server.py --port COM5    # the real board (training bitstream)
+```
+
+- **Train on the FPGA** starts training. Set the random seed (or press **Random**) and the number of epochs first. A progress bar counts the epochs, and the chip's own count of right answers appears when it finishes: training flowers out of 120, and test flowers out of 30 that it never trained on.
+- The network diagram starts with dashed lines (no weights yet), shows the random start, then **morphs into the weights the chip learned**. Green lines boost the next neuron, orange ones reduce it, thicker means stronger.
+- The sliders and the **Typical ...** and **New flower** buttons then classify a flower with the trained weights. The hidden values, the three sums and the winning species appear on the diagram.
+- With the board, the weights are read back from the chip once it has stopped, and the badge says whether they are identical to the Python model. The weights cannot be read while the chip is learning, so during training you see the epoch count, not changing weights.
+- Each server serves the mode its bitstream belongs to. The tab for the other mode is greyed out with a hint on how to start its server.
 
 UART protocol (9-byte request `A5 7C | cmd | 4 bytes | xor`, answer `7C A5 | cmd | payload | xor`): `01` TRAIN (seed, epochs), `02` STATUS (working, epoch, train hits, test hits), `03` CLASSIFY (4 int8 measurements, answer: 3 sums and the species), `04` DUMP (the 84 bytes of learned weights), `FF` refusal (busy or not trained yet). Details are in the header of `rtl/training/trainer_controller.v`.
 
@@ -172,7 +186,7 @@ bash scripts/run_training_verification.sh  # only Mode B (training on the chip)
 | `tb_inference_uart` | The board top through its UART pins: valid requests, bad checksum, junk before the header, timeout, reset mid-answer, back-to-back requests |
 | `tb_trainer_core` | The on-chip trainer against the Python integer model, bit for bit: weights after epochs 1, 2, 5 and 100, final weights and right-answer counts for two random starts, and classification including tied scores |
 | `tb_training_uart` | Mode B through its UART pins: train, progress polling, weights read back, classification, refusals while busy or untrained, bad requests, timeout |
-| `test_fixed_point_trainer.py`, `test_train_on_fpga.py` | The integer trainer (random numbers, rounding, learning from scratch) and the Mode B packet code |
+| `test_fixed_point_trainer.py`, `test_train_on_fpga.py`, `test_training_server.py` | The integer trainer (random numbers, rounding, learning from scratch), the Mode B packet code, and the Mode B web server (simulated chip, board errors, live HTTP requests) |
 | `test_run_inference.py` | The Python model, the accuracy floor (at least 93%) and the packet code |
 
 The Vivado build and the real board are not covered by these scripts, and have not been run for this design (neither mode).

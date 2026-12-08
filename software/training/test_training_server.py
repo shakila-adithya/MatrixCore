@@ -1,0 +1,216 @@
+"""Tests for the Mode B server (no board needed: a simulated chip stands in for it).
+Run: python software/training/test_training_server.py"""
+import json
+import struct
+import sys
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import training_server as srv  # noqa: E402
+
+host, fp = srv.host, srv.fp
+
+
+class FakeChip:
+    """Answers like the board does, using the integer model. TRAIN keeps it 'working' for a
+    few STATUS polls, and DUMP/CLASSIFY are refused while it works, as on the real chip."""
+    def __init__(self, split):
+        self.split, self.net, self.polls_left, self.epochs, self.trained = split, None, 0, 0, False
+        self.log = []
+
+    def call(self, packet):
+        cmd = packet[2]
+        args = packet[3:7]
+        self.log.append(cmd)
+        if cmd == host.CMD_TRAIN:
+            seed, self.epochs = struct.unpack('<HH', args)
+            self.net = fp.train(seed, self.epochs, self.split)
+            self.polls_left, self.trained = 3, False
+            return cmd, b'\x00'
+        if cmd == host.CMD_STATUS:
+            working = self.polls_left > 0
+            if working:
+                self.polls_left -= 1
+                if self.polls_left == 0:
+                    self.trained = True
+            tr, te = (fp.accuracy(self.net, self.split[0])[0], fp.accuracy(self.net, self.split[1])[0]) \
+                if self.trained and self.net else (0, 0)
+            epoch = self.epochs if not working and self.trained else 1
+            return cmd, struct.pack('<BHBB', int(working) | (int(self.trained) << 1), epoch, tr, te)
+        if self.polls_left > 0:
+            raise RuntimeError(f'Command {cmd:02X} refused: the chip is busy')
+        if cmd == host.CMD_DUMP:
+            n = self.net
+            return cmd, struct.pack('<16h4i12h3i', *[w for r in n['w1'] for w in r], *n['b1'],
+                                    *[w for r in n['w2'] for w in r], *n['b2'])
+        x = list(struct.unpack('<4b', args))
+        f = fp.forward(self.net, x)
+        return cmd, struct.pack('<3iB', *f['acc2'], f['decision'])
+
+
+def wait_for(service, phase, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = service.status()
+        if st['phase'] == phase:
+            return st
+        if st['phase'] == 'error':
+            raise AssertionError(st['error'])
+        time.sleep(0.02)
+    raise AssertionError(f'never reached {phase}: {service.status()}')
+
+
+class ModelBackend(unittest.TestCase):
+    def setUp(self):
+        srv.CPU_EPOCH_SECONDS = 0
+        self.service = srv.TrainingService()
+
+    def test_fresh_state(self):
+        st = self.service.status()
+        self.assertEqual((st['phase'], st['backend'], st['train_total'], st['test_total']),
+                         ('idle', 'cpu', 120, 30))
+
+    def test_train_then_classify(self):
+        self.service.start(0xACE1, 100)
+        st = wait_for(self.service, 'done')
+        self.assertEqual((st['train_hits'], st['test_hits'], st['epoch']), (117, 29, 100))
+        self.assertEqual(st['initial'], fp.initial_weights(0xACE1))
+        self.assertEqual(st['net'], fp.train(0xACE1, 100))
+        got = self.service.classify([9, -18, 15, 8])
+        self.assertEqual(got['decision'], 1)
+        self.assertEqual(got['sums'], fp.forward(st['net'], [9, -18, 15, 8])['acc2'])
+
+    def test_classify_before_training_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'train the network first'):
+            self.service.classify([0, 0, 0, 0])
+
+    def test_bad_settings_are_refused(self):
+        for seed, epochs in ((0, 10), (70000, 10), ('a', 10), (5, 0), (5, 501), (5, 1.5)):
+            with self.assertRaises(ValueError):
+                self.service.start(seed, epochs)
+
+    def test_second_start_while_running_is_refused(self):
+        srv.CPU_EPOCH_SECONDS = 0.01
+        self.service.start(0x1234, 50)
+        with self.assertRaises(srv.Busy):
+            self.service.start(0x1234, 50)
+        with self.assertRaises(srv.Busy):
+            self.service.classify([0, 0, 0, 0])
+        wait_for(self.service, 'done')
+
+    def test_a_new_training_replaces_the_old_network(self):
+        self.service.start(0xACE1, 20)
+        a = wait_for(self.service, 'done')['net']
+        self.service.start(0x1234, 20)
+        b = wait_for(self.service, 'done')['net']
+        self.assertNotEqual(a, b)
+
+
+class BoardBackend(unittest.TestCase):
+    def setUp(self):
+        split = fp.load_split()
+        self.chip = FakeChip(split)
+        self.service = srv.TrainingService(board=self.chip)
+
+    def test_board_run_matches_the_model(self):
+        self.service.start(0xACE1, 100)
+        st = wait_for(self.service, 'done')
+        self.assertEqual(st['backend'], 'fpga')
+        self.assertTrue(st['matches'])
+        self.assertEqual((st['train_hits'], st['test_hits']), (117, 29))
+        self.assertLess(self.chip.log.index(host.CMD_DUMP), len(self.chip.log))
+        # the weights are only read after the chip stopped working
+        last_status = len(self.chip.log) - 1 - self.chip.log[::-1].index(host.CMD_STATUS)
+        self.assertGreater(self.chip.log.index(host.CMD_DUMP), last_status)
+        got = self.service.classify([9, -18, 15, 8])
+        self.assertEqual(got['backend'], 'fpga')
+        self.assertEqual(got['decision'], 1)
+
+    def test_a_chip_that_disagrees_is_reported(self):
+        real_call = self.chip.call
+
+        def liar(packet):
+            cmd, payload = real_call(packet)
+            if cmd == host.CMD_DUMP:
+                values = list(struct.unpack('<16h4i12h3i', payload))
+                values[0] += 1
+                payload = struct.pack('<16h4i12h3i', *values)
+            return cmd, payload
+        self.chip.call = liar
+        self.service.start(0xACE1, 100)
+        self.assertFalse(wait_for(self.service, 'done')['matches'])
+
+    def test_board_errors_reach_the_page(self):
+        def broken(packet):
+            raise TimeoutError('Received 0/3 bytes')
+        self.chip.call = broken
+        self.service.start(0xACE1, 10)
+        st = wait_for(self.service, 'error')
+        self.assertIn('Received 0/3 bytes', st['error'])
+
+
+class PageAgrees(unittest.TestCase):
+    def test_the_page_uses_the_same_new_flower_as_the_python_code(self):
+        import re
+        js = (srv.WEB / 'train.js').read_text(encoding='utf-8')
+        found = re.search(r'NEW_SAMPLE = \[([^\]]*)\]', js).group(1)
+        self.assertEqual([float(v) for v in found.split(',')], srv.nc.NEW_SAMPLE)
+
+
+class Http(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        srv.CPU_EPOCH_SECONDS = 0
+        cls.service = srv.TrainingService()
+        cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), srv.make_handler(cls.service))
+        cls.base = f'http://127.0.0.1:{cls.httpd.server_address[1]}'
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path) as r:
+            return json.loads(r.read())
+
+    def post(self, path, obj):
+        req = urllib.request.Request(self.base + path, data=json.dumps(obj).encode(), method='POST')
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                return e.code, json.loads(raw)
+            except ValueError:
+                return e.code, {'error': raw.decode(errors='replace')}
+
+    def test_endpoints(self):
+        self.assertEqual(self.get('/mode'), {'mode': 'training', 'backend': 'cpu'})
+        code, body = self.post('/classify', {'x': [0, 0, 0, 0]})
+        self.assertEqual(code, 400)
+        self.assertIn('train the network first', body['error'])
+        self.assertEqual(self.post('/train', {'seed': 0xACE1, 'epochs': 100})[0], 200)
+        wait_for(self.service, 'done')
+        st = self.get('/status')
+        self.assertEqual((st['phase'], st['test_hits']), ('done', 29))
+        code, body = self.post('/classify', {'x': [9, -18, 15, 8]})
+        self.assertEqual((code, body['decision']), (200, 1))
+        self.assertEqual(self.post('/train', {'seed': 0, 'epochs': 5})[0], 400)
+        self.assertEqual(self.post('/nothing', {})[0], 404)
+
+    def test_the_page_is_served(self):
+        with urllib.request.urlopen(self.base + '/') as r:
+            self.assertIn(b'MatrixCore Neural Network', r.read())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

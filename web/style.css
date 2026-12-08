@@ -250,3 +250,32 @@ header p { margin-bottom: 8px; }
 .stats { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .stats li { padding: 3px 12px; border: 1px solid var(--line); border-radius: 20px; font-size: 13px; color: var(--muted); background: var(--card); }
 .stats b { font-family: var(--mono); font-weight: 600; color: var(--pos); margin-right: 4px; }
+
+/* ---- two modes ---- */
+[hidden] { display: none !important; }
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.modes { margin-left: 6px; }
+.modes button { padding: 5px 14px; }
+.engine { margin-left: auto; }
+.seg button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---- training view ---- */
+.results { margin-top: auto; display: grid; gap: 10px; }
+.progressRow { display: flex; align-items: center; gap: 12px; }
+.progress { flex: 1; height: 8px; border-radius: 4px; background: var(--hi); overflow: hidden; }
+#bar { height: 100%; width: 0; background: var(--pos); transition: width 0.12s linear; }
+.epochText { font-family: var(--mono); font-size: 12.5px; color: var(--muted); min-width: 15ch; text-align: right; }
+.stat { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+.stat b { font-family: var(--mono); font-size: 20px; font-weight: 600; color: var(--ink); }
+.stat em { font-style: normal; font-size: 12px; }
+.trainRow { height: auto; gap: 8px 12px; }
+.field { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.field input { font: inherit; font-family: var(--mono); font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink); }
+.field input[type=number] { width: 72px; }
+.field input.bad { border-color: var(--neg); }
+#netNote { margin-left: auto; font-family: var(--mono); }
+#noteB.bad { color: var(--neg); }
+
+.introRow { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.introRow p { flex: 1 1 auto; }
+.modes { margin: 2px 0 0; flex: none; }

@@ -37,6 +37,17 @@ def make_handler(port):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(WEB), **kw)
 
+        def do_GET(self):
+            if self.path == '/mode':
+                body = json.dumps({'mode': 'inference', 'backend': 'fpga' if port else 'cpu'}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                return self.wfile.write(body)
+            super().do_GET()
+
         def do_POST(self):
             if self.path != '/forward':
                 return self.send_error(404)

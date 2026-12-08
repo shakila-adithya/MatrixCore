@@ -12,7 +12,8 @@
     <div class="titleRow">
       <h1>MatrixCore Neural Network</h1>
       <span id="badge" class="badge">computed in browser</span>
-      <div class="engine" role="group" aria-label="Matrix engine">
+      <span id="badgeB" class="badge" hidden>Python model of the chip</span>
+      <div class="engine" id="engineBox" role="group" aria-label="Matrix engine">
         <span class="engineLabel">Engine</span>
         <div class="seg" id="engineSeg">
           <button data-mode="sequential">Sequential</button>
@@ -22,10 +23,17 @@
         <span id="cycles" class="cycles" title="Clock cycles for one 4×4 multiply, measured in simulation"></span>
       </div>
     </div>
-    <p>A small neural network on FPGA matrix multiplication, telling three iris species apart from four measurements.</p>
+    <div class="introRow">
+      <p id="intro">A small neural network on FPGA matrix multiplication, telling three iris species apart from four measurements.</p>
+      <div class="seg modes" id="modeSeg" role="group" aria-label="Mode">
+        <button data-view="A">Run trained network</button>
+        <button data-view="B">Train on the FPGA</button>
+      </div>
+    </div>
     <ul id="stats" class="stats"></ul>
   </header>
 
+  <div id="viewA" class="view">
   <section class="stage">
     <div class="card diagram">
       <svg id="net" viewBox="0 0 760 420" role="img" aria-label="Network with 4 flower measurements, 4 hidden neurons and 3 species"></svg>
@@ -73,8 +81,62 @@
       <div id="inputs" class="inputs"></div>
     </div>
   </section>
+  </div>
+
+  <div id="viewB" class="view" hidden>
+    <section class="stage">
+      <div class="card diagram">
+        <svg id="netB" viewBox="0 0 760 420" role="img" aria-label="Network whose weights the FPGA learns"></svg>
+        <ul class="legend">
+          <li><i class="swatch pos"></i>Boosts the next neuron</li>
+          <li><i class="swatch neg"></i>Reduces it</li>
+          <li>Thicker line = stronger</li>
+          <li id="netNote"></li>
+        </ul>
+      </div>
+
+      <aside class="card">
+        <ol id="stepsB" class="steps">
+          <li>Random start</li>
+          <li>Learn from 120 flowers</li>
+          <li>Test on 30 new flowers</li>
+          <li>Classify a flower</li>
+        </ol>
+
+        <h2 id="titleB">Ready</h2>
+        <p id="sayB" class="say"></p>
+
+        <div class="results">
+          <div class="progressRow">
+            <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+            <span id="epochText" class="epochText">Epoch 0 of 100</span>
+          </div>
+          <div class="stat"><span>Training flowers right</span><b id="trainHits">–</b></div>
+          <div class="stat"><span>Test flowers right <em>(never trained on)</em></span><b id="testHits">–</b></div>
+        </div>
+        <p id="noteB" class="note"></p>
+      </aside>
+    </section>
+
+    <section class="controls">
+      <div class="group">
+        <span class="groupLabel">Training</span>
+        <div class="buttons trainRow">
+          <button id="trainBtn">Train on the FPGA</button>
+          <label class="field">Seed <input id="seed" value="0xACE1" size="7" spellcheck="false" aria-label="Random seed"></label>
+          <button id="randSeed" class="ghost small">Random</button>
+          <label class="field">Epochs <input id="epochs" type="number" min="1" max="500" value="100" aria-label="Epochs"></label>
+        </div>
+      </div>
+      <div class="group">
+        <span class="groupLabel">Flower to classify <span id="presetsB" class="presets"></span></span>
+        <div id="inputsB" class="inputs"></div>
+      </div>
+    </section>
+  </div>
 </main>
 <script src="model.js"></script>
 <script src="app.js"></script>
+<script src="train.js"></script>
 </body>
 </html>
