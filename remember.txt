@@ -1,0 +1,2 @@
+mac unit - multiply and accumilate
+PE -processing elements

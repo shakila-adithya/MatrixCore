@@ -17,8 +17,8 @@
   ];
   //            rain damp storm nice
   const W2 = [
-    [ 2,  1,  1, -2],   // Take umbrella
-    [-2, -1, -1,  2],   // Leave it home
+    [ 2,  1,  1,  0],   // Take umbrella:  backed by rain, damp air and storm
+    [ 0,  0,  0,  2],   // Leave it home:  backed by a nice day
     [ 0,  0,  0,  0],   // padding: the engine works on 4x4
     [ 0,  0,  0,  0],
   ];

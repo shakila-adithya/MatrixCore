@@ -22,8 +22,8 @@ module nn_weights_rom (
     assign layer2_weights = {
         8'h00, 8'h00, 8'h00, 8'h00, // row 3: [0, 0, 0, 0]
         8'h00, 8'h00, 8'h00, 8'h00, // row 2: [0, 0, 0, 0]
-        8'h02, 8'hFF, 8'hFF, 8'hFE, // row 1: [-2, -1, -1, 2]
-        8'hFE, 8'h01, 8'h01, 8'h02  // row 0: [2, 1, 1, -2]
+        8'h02, 8'h00, 8'h00, 8'h00, // row 1: [0, 0, 0, 2]
+        8'h00, 8'h01, 8'h01, 8'h02  // row 0: [2, 1, 1, 0]
     };
 
 endmodule

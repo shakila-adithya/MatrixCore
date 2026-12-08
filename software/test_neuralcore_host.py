@@ -15,13 +15,22 @@ class ReferenceModel(unittest.TestCase):
         r = nc.reference([3, 2, -1, 1])
         self.assertEqual(r['hidden'], [8, 5, 5, -9])
         self.assertEqual(r['activated'], [8, 5, 5, 0])
-        self.assertEqual(r['scores'], [26, -26])
+        self.assertEqual(r['scores'], [26, 0])
         self.assertEqual(r['decision'], 0)
 
     def test_sunny_day_leaves_umbrella(self):
         r = nc.reference([-3, -2, 2, 0])
         self.assertEqual(r['hidden'], [-8, -6, -3, 10])
-        self.assertEqual(r['scores'], [-20, 20])
+        self.assertEqual(r['activated'], [0, 0, 0, 10])
+        self.assertEqual(r['scores'], [0, 20])
+        self.assertEqual(r['decision'], 1)
+
+    def test_mixed_day_has_two_positive_scores(self):
+        # slightly cloudy, dry and warm: both choices get some support
+        r = nc.reference([1, -2, 2, 0])
+        self.assertEqual(r['hidden'], [0, -6, 1, 2])
+        self.assertEqual(r['activated'], [0, 0, 1, 2])
+        self.assertEqual(r['scores'], [1, 4])
         self.assertEqual(r['decision'], 1)
 
     def test_clamp_limits_hidden_values_to_int8(self):
