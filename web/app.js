@@ -1,9 +1,16 @@
 (() => {
+  // boot(model, options) builds the whole animation for one model. It can be called again with
+  // another model (the training page does that with the weights the FPGA just learned): the
+  // previous run is cancelled and every element is rebuilt.
+  //   options.raw       flower measurements (cm) to start with
+  //   options.autoplay  start the animation straight away
+  let cancelPrevious = null;
+  function boot(M, options = {}) {
+  if (cancelPrevious) cancelPrevious();
   // ---- The network: 4 measurements -> 4 hidden neurons (ReLU) -> 3 species ----
   // Everything about the model (weights, biases, scaling, names, accuracy) comes from
   // model.js, which is generated from software/inference/nn_model.json. Both weight matrices are
   // padded to 4x4, the size MatrixCore works on.
-  const M = NN_MODEL;
   const INPUTS = M.features.map(f => f.name);
   const HIDDEN = M.hidden_names;
   const CLASSES = M.classes;
@@ -19,7 +26,7 @@
   // Same arithmetic as quantize_features in software/inference/run_inference.py.
   const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
 
-  let raw = M.examples[1].features.slice();     // measurements in cm
+  let raw = (options.raw || M.examples[1].features).slice();     // measurements in cm
   let x = raw.map((v, i) => quantise(v, M.features[i])); // int8 inputs of the network
 
   const matVec = (W, v) => W.map(row => row.reduce((s, w, i) => s + w * v[i], 0));
@@ -41,6 +48,7 @@
   ];
 
   const svg = document.getElementById("net");
+  svg.replaceChildren();
   const el = (name, attrs = {}, parent = svg) => {
     const n = document.createElementNS(NS, name);
     for (const k in attrs) n.setAttribute(k, attrs[k]);
@@ -317,7 +325,8 @@
     async id => {
       markStep(3);
       title("Result: the species");
-      say(`Add each bias to get the scores:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.`);
+      say(`Add each bias to get the scores:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.` +
+          (chipAnswer === null ? "" : `\nThe chip's own answer: ${CLASSES[chipAnswer]}.`));
       note(`Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
       drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], names: NAMES2S });
       await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
@@ -355,6 +364,7 @@
   }
 
   function reset() {
+    chipAnswer = null;
     runId++; busy = false; paused = false; stage = 0;
     resetView();
     markStep(-1);
@@ -379,6 +389,7 @@
 
   // ---- Optional check against the Python server (CPU or FPGA) ------------
   let checkId = 0;
+  let chipAnswer = null;   // set when the server also asks the chip (the training page)
   const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
     const mine = ++checkId;
@@ -396,9 +407,19 @@
       const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
       badge.textContent = `computed on ${where} · ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
+      if (d.chip_decision !== undefined) {
+        // The animation runs the 8-bit weights; the chip answered with its 16-bit ones.
+        chipAnswer = d.chip_decision;
+        const agree = d.chip_decision === d.decision;
+        const who = d.backend === "fpga" ? "FPGA" : "Python model of the chip";
+        badge.textContent = agree
+          ? `${who} says ${CLASSES[d.chip_decision]} · animation agrees`
+          : `${who} says ${CLASSES[d.chip_decision]} · 8-bit animation says ${CLASSES[d.decision]}`;
+        badge.className = "badge " + (agree && same ? "ok" : "bad");
+      }
       if (d.cycles !== undefined) {
         $("cycles").textContent = `${d.cycles} clock cycles, counted on the board`;
-        $("cycles").title = `Whole run, start to answer. Layer 1: ${d.cycles_l1}, layer 2: ${d.cycles_l2} (one 4�4 product takes ${ENGINES[engineMode].cycles}, plus 2 clocks of start and done per layer).`;
+        $("cycles").title = `Whole run, start to answer. Layer 1: ${d.cycles_l1}, layer 2: ${d.cycles_l2} (one 4×4 product takes ${ENGINES[engineMode].cycles}, plus 2 clocks of start and done per layer).`;
       }
     } catch (e) {
       if (mine !== checkId) return;
@@ -412,7 +433,7 @@
   function setEngine(mode) {
     engineMode = mode;
     engineButtons.forEach(b => b.classList.toggle("sel", b.dataset.mode === mode));
-    $("cycles").textContent = `${ENGINES[mode].cycles} clock cycles per 4�4 product`;
+    $("cycles").textContent = `${ENGINES[mode].cycles} clock cycles per 4×4 product`;
     $("cycles").title = "From simulation. With the board connected this shows the count the board measured.";
   }
   engineButtons.forEach(b => {
@@ -433,6 +454,9 @@
     rerun = setTimeout(() => runStages(true), 350);
   }
 
+  $("inputs").replaceChildren();
+  $("presets").replaceChildren();
+  $("stats").replaceChildren();
   M.features.forEach((f, i) => {
     const lab = document.createElement("label");
     lab.innerHTML = `<div class="row">${f.name} <span></span></div>`;
@@ -476,4 +500,9 @@
 
   reset();
   checkBackend();
+  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; };
+  if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
+  }
+  window.bootAnimation = boot;
+  if (!window.NN_DEFER) boot(NN_MODEL);
 })();

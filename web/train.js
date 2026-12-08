@@ -189,6 +189,38 @@
   let poll = null;
   let classifyTimer = null;
   let classifyId = 0;
+  let animModel = null;
+  let switchTimer = null;
+
+  // ---- classify view: the systolic animation with the weights the chip learned -------
+  // The animation is the Mode A page. It runs the learned weights converted to 8 bit (the
+  // server does the conversion), and the server also asks the chip, so the page shows the
+  // chip's own answer next to what the animation computes.
+  async function prepareClassifyView() {
+    clearTimeout(switchTimer);
+    try {
+      const m = await api("/trained_model");
+      animModel = Object.assign({}, NN_MODEL, m);
+      switchTimer = setTimeout(showClassify, 3500);   // leave the results on screen a moment
+    } catch (e) {
+      note(`Could not prepare the systolic view: ${e.message}`, true);
+    }
+  }
+  function showClassify() {
+    if (!animModel) return;
+    clearTimeout(switchTimer);
+    showView("A");
+    $("engineBox").hidden = true;      // the trained network is shown on the systolic engine only
+    $("backTrain").hidden = false;
+    intro.textContent = "The FPGA trained this network from random weights. Change the flower and the systolic engine " +
+      "runs it step by step. The badge shows the chip's own answer.";
+    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: true });
+  }
+  function showTraining() {
+    showView("B");
+    $("backTrain").hidden = true;
+  }
+  $("backTrain").onclick = e => { e.preventDefault(); showTraining(); };
 
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));
@@ -203,6 +235,7 @@
     resetNodes();
     clearTimeout(classifyTimer);
     if (trained) classifyTimer = setTimeout(classify, 150);
+    if (trained && animModel) showClassify();   // moving a slider after training opens the systolic view
   }
 
   async function classify() {
@@ -312,10 +345,8 @@
     trainBtn.textContent = trainLabel();
     $("bar").parentNode.classList.remove("working");
     $("skipBtn").hidden = true;
-    watch.classList.remove("disabled");
-    watch.removeAttribute("aria-disabled");
-    watch.title = "The learned weights, converted to 8 bit, in the systolic animation";
     classifyTimer = setTimeout(classify, 600);
+    prepareClassifyView();
   }
 
   // The chip finishes in milliseconds, far too fast to watch. So the page replays the same
@@ -421,7 +452,6 @@
   }
 
   const trainBtn = $("trainBtn");
-  const watch = $("watchBtn");
   const trainLabel = () => (info && info.backend === "fpga" ? "Train on the FPGA" : "Train (Python model)");
 
   trainBtn.onclick = async () => {
@@ -430,7 +460,7 @@
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
     trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId; ++playId; skipNow = null;
-    watch.classList.add("disabled"); watch.setAttribute("aria-disabled", "true"); watch.title = "Train first";
+    clearTimeout(switchTimer); animModel = null;
     resetNodes(); drawBlank();
     $("chartBox").hidden = true; $("sayB").hidden = false; $("testStrip").hidden = true; $("skipBtn").hidden = true;
     $("trainHits").textContent = "–"; $("testHits").textContent = "–";

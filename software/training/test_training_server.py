@@ -86,6 +86,22 @@ class ModelBackend(unittest.TestCase):
         self.assertEqual(got['decision'], 1)
         self.assertEqual(got['sums'], fp.forward(st['net'], [9, -18, 15, 8])['acc2'])
 
+    def test_forward_gives_the_chip_answer_and_the_8_bit_walkthrough(self):
+        self.service.start(0xACE1, 100)
+        wait_for(self.service, 'done')
+        import run_inference as ri
+        for x in ([9, -18, 15, 8], [-40, 30, -50, -45], [30, -5, 60, 70]):
+            got = self.service.forward(x)
+            chip = self.service.classify(x)
+            ref = ri.reference(x, self.service.trained_model())
+            self.assertEqual(got['chip_decision'], chip['decision'])
+            self.assertEqual(got['chip_sums'], chip['sums'])
+            self.assertEqual((got['h'], got['y'], got['decision']), (ref['hidden'], ref['scores'], ref['decision']))
+
+    def test_forward_before_training_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'train the network first'):
+            self.service.forward([0, 0, 0, 0])
+
     def test_classify_before_training_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'train the network first'):
             self.service.classify([0, 0, 0, 0])
@@ -285,6 +301,11 @@ class Http(unittest.TestCase):
         self.assertEqual(self.post('/train', {'seed': 0, 'epochs': 5})[0], 400)
         tm = self.get('/trained_model')
         self.assertEqual(len(tm['layer2']['weights']), 3)
+        code, body = self.post('/forward', {'x': [9, -18, 15, 8]})
+        self.assertEqual(code, 200)
+        self.assertEqual(body['chip_decision'], 1)
+        self.assertEqual(len(body['h']), 4)
+        self.assertEqual(self.post('/forward', {'x': [1]})[0], 400)
         self.assertEqual(self.post('/nothing', {})[0], 404)
 
     def test_the_page_is_served(self):

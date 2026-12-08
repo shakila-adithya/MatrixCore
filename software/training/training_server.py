@@ -8,8 +8,10 @@ Requests the page makes:
     POST /train      {"seed": 44257, "epochs": 100}   start training from random weights
     GET  /status     progress, accuracy, and the weights before and after training
     POST /classify   {"x": [4 int8]}                  run the trained network on a flower
+    POST /forward    {"x": [4 int8]}                  the same flower for the systolic animation: the
+                     chip's answer plus the 8-bit version of the learned weights run step by step
     GET  /trained_model  the learned weights converted to 8-bit, in Mode 1's model format, so the
-                     page can show them in the systolic animation (open /?trained)
+                     page can show them in the systolic animation
 
 Without --port the Python integer model of the chip does the work (same arithmetic, proven
 bit for bit against the Verilog in simulation). With --port every step runs on the board, and
@@ -168,6 +170,17 @@ class TrainingService:
         model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
         return model
 
+    def forward(self, x):
+        """What the page's systolic animation needs. The animation runs the 8-bit version of the
+        learned weights, so h and y come from that model; the chip's own answer (16-bit weights,
+        computed on the board when there is one) comes along as chip_decision."""
+        chip = self.classify(x)
+        model = self.trained_model()
+        ref = nc.reference(x, model)
+        return {'h': ref['hidden'], 'y': ref['scores'], 'decision': ref['decision'],
+                'chip_decision': chip['decision'], 'chip_sums': chip['sums'],
+                'backend': self.backend}
+
     def classify(self, x):
         nc.validate(x)
         if self.state['phase'] == 'running':
@@ -214,7 +227,7 @@ def make_handler(service):
             super().do_GET()
 
         def do_POST(self):
-            if self.path not in ('/train', '/classify'):
+            if self.path not in ('/train', '/classify', '/forward'):
                 return self.send_error(404)
             try:
                 n = int(self.headers.get('Content-Length', 0))
@@ -222,6 +235,8 @@ def make_handler(service):
                 if self.path == '/train':
                     service.start(data.get('seed'), data.get('epochs'))
                     return self._send(200, {'started': True})
+                if self.path == '/forward':
+                    return self._send(200, service.forward(data.get('x')))
                 return self._send(200, service.classify(data.get('x')))
             except Busy as e:
                 self._send(409, {'error': str(e)})
