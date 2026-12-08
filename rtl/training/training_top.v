@@ -13,7 +13,7 @@
 //
 // The board is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement, BTNU/BTND
 // change it, BTNC classifies (SW15 up: trains, SW[7:4] x 25 epochs), SW[1:0] pick the matrix
-// engine, SW13 classifies on the 8-bit matrix engines, SW14 shows the clock cycles. The PC and the
+// engine, SW13 classifies on the 8-bit matrix engines, SW14 shows the species number. The PC and the
 // buttons share the chip through trainer_arbiter and core_arbiter.
 // LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
 // LED[7:6] engine used, LED[15:8] training progress.

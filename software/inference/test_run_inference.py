@@ -213,7 +213,7 @@ class BoardPanel(unittest.TestCase):
         self.assertEqual(got['tenths'], [59, 28, -2, 13])
         self.assertEqual((got['selected'], got['engine'], got['run_seq']), (2, 1, 5))
         self.assertEqual((got['decision'], got['has_result'], got['has_cycles'], got['trained']), (1, True, True, True))
-        self.assertEqual((got['train_switch'], got['cycles_switch'], got['engines_switch']), (False, False, False))
+        self.assertEqual((got['train_switch'], got['number_switch'], got['engines_switch']), (False, False, False))
         self.assertEqual((got['cycles'], got['engine_used']), (30, 2))
 
     def test_decode_rejects_corruption(self):

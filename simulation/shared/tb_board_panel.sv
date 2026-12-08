@@ -233,12 +233,20 @@ module tb_board_panel;
         check(state_out[87:80] == 8'd2 && state_out[79:64] == 16'd30, "state: cycles and engine");
         check(state_out[55:48] == 8'd1, "answer counter");
         sw[14] = 1; wait_clocks(2200);
-        check(shown[3] == 7'h00 && shown[2] == 7'h00 && shown[1] == 7'h4F && shown[0] == 7'h3F, "SW14: display shows ' 30'");
+        check(shown[3] == 7'h00 && shown[2] == 7'h00 && shown[1] == 7'h00 && shown[0] == 7'h06, "SW14: display shows the species number ' 1'");
         sw[14] = 0;
         result_decision = 2'd2; result_has_cycles = 0;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
         check(led[2:0] == 3'b100 && led[7:6] == 2'd0, "LED: virginica, no engine without cycles");
         check(shown[3] == 7'h3E && shown[2] == 7'h30 && shown[1] == 7'h50 && shown[0] == 7'h3D, "display shows 'VIrG'");
+        sw[14] = 1; wait_clocks(2200);
+        check(shown[0] == 7'h5B && shown[3] == 7'h00, "SW14: virginica is number 2");
+        result_decision = 2'd0;
+        @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
+        check(shown[0] == 7'h3F && shown[3] == 7'h00, "SW14: setosa is number 0");
+        result_decision = 2'd2;
+        @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(40);
+        sw[14] = 0;
 
         // 9. training progress on the LEDs and the epoch on the display
         epochs_total = 16'd100; epoch = 16'd0; train_busy = 1; wait_clocks(2200);

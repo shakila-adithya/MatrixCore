@@ -9,7 +9,7 @@
 //   SW[1:0]       matrix engine 0 sequential, 1 parallel, 2 or 3 systolic
 //   SW[7:4]       Mode B: epochs to train, value x 25 (0 means 100)
 //   SW13          Mode B: classify on the 8-bit matrix engines (when the PC has loaded them)
-//   SW14          show clock cycles instead of the species
+//   SW14          show the species as a number (0 setosa, 1 versicolor, 2 virginica) instead of its name
 //   SW15          Mode B: BTNC trains (up) or classifies (down)
 //
 // The panel only raises requests (one clock pulse); whoever owns the core (see core_arbiter)
@@ -18,7 +18,7 @@
 //
 // Display, left half:  tag + value, e.g. "PL 4.6" = petal length 4.6 cm  (L = length, u = width)
 //          right half: the species (SEtO, VErS, VIrG), "----" before the first answer, the epoch
-//                      while training, the clock cycles (SW14), or the training seed in hex for 2 s.
+//                      while training, the species number (SW14), or the training seed in hex for 2 s.
 // LEDs: [2:0] species, [3] busy, [4] error, [5] last request ok, [7:6] engine used,
 //       Mode B [15:8] training progress, Mode A [11:8] the selected measurement.
 //
@@ -207,7 +207,7 @@ module board_panel #(
     wire [3:0] n0 = shown_number % 10;
 
     always @* begin
-        shown_number = (MODE == 1 && train_busy) ? epoch : cycles;
+        shown_number = epoch;
         if (shown_number > 16'd9999) shown_number = 16'd9999;
         r3 = C_DASH; r2 = C_DASH; r1 = C_DASH; r0 = C_DASH;
         if (seed_show != 0) begin
@@ -219,11 +219,9 @@ module board_panel #(
             r1 = (shown_number >= 10)   ? {1'b0, n1} : C_BLANK;
             r0 = {1'b0, n0};
         end else if (sw[14]) begin
-            if (has_cycles) begin
-                r3 = (shown_number >= 1000) ? {1'b0, n3} : C_BLANK;
-                r2 = (shown_number >= 100)  ? {1'b0, n2} : C_BLANK;
-                r1 = (shown_number >= 10)   ? {1'b0, n1} : C_BLANK;
-                r0 = {1'b0, n0};
+            // the species as a number: 0, 1 or 2 on the last digit
+            if (have_result) begin
+                r3 = C_BLANK; r2 = C_BLANK; r1 = C_BLANK; r0 = {3'b000, decision};
             end
         end else if (have_result) begin
             case (decision)

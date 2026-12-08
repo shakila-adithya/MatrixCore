@@ -141,7 +141,7 @@ def decode_panel_payload(payload):
     *tenths, selected, engine, run_seq, flags, cycles, engine_used = struct.unpack('<4bBBBBHB', payload)
     return {'tenths': tenths, 'selected': selected, 'engine': engine, 'run_seq': run_seq,
             'decision': flags & 3, 'has_result': bool(flags & 4), 'train_switch': bool(flags & 8),
-            'cycles_switch': bool(flags & 16), 'engines_switch': bool(flags & 32),
+            'number_switch': bool(flags & 16), 'engines_switch': bool(flags & 32),
             'has_cycles': bool(flags & 64), 'trained': bool(flags & 128),
             'cycles': cycles, 'engine_used': engine_used}
 

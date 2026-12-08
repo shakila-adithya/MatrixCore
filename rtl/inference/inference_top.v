@@ -13,7 +13,7 @@
 // three in one bitstream (the PC then chooses per request and gets the cycle counts back).
 //
 // The board itself is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement,
-// BTNU/BTND change it, BTNC classifies, SW[1:0] pick the engine, SW14 shows the clock cycles.
+// BTNU/BTND change it, BTNC classifies, SW[1:0] pick the engine, SW14 shows the species number.
 // The PC and the buttons can both ask; core_arbiter lets them take turns.
 // LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
 // LED[7:6] engine used, LED[11:8] selected measurement. The 7-segment display shows the flower
