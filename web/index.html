@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MatrixCore · Should I take an umbrella?</title>
+<title>MatrixCore Neural Network</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
     <div class="titleRow">
-      <h1>Should I take an umbrella?</h1>
+      <h1>MatrixCore Neural Network</h1>
       <span id="badge" class="badge">computed in browser</span>
       <div class="engine" role="group" aria-label="Matrix engine">
         <span class="engineLabel">Engine</span>
@@ -22,7 +22,7 @@
         <span id="cycles" class="cycles" title="Clock cycles for one 4×4 multiply, measured in simulation"></span>
       </div>
     </div>
-    <p>A tiny neural network scores two choices from four weather readings. Each layer is a matrix multiplication, the job MatrixCore does in hardware.</p>
+    <p>A small neural network built on FPGA matrix multiplication. Each layer is one matrix multiply followed by ReLU. Example shown: deciding whether to take an umbrella from four weather readings.</p>
   </header>
 
   <section class="stage">
