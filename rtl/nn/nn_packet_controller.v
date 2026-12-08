@@ -6,11 +6,11 @@
 //   x0..x3  signed 8-bit inputs
 //   xor     XOR of the four input bytes
 //
-// Response (28 bytes):  6B A5 | payload (25 bytes) | xor
+// Response (32 bytes):  6B A5 | payload (29 bytes) | xor
 //   payload bytes  0..15  4 hidden values, signed 32-bit little-endian, before ReLU
-//   payload bytes 16..23  2 scores, signed 32-bit little-endian
-//   payload byte  24      decision (0 or 1)
-//   xor            XOR of the 25 payload bytes
+//   payload bytes 16..27  3 scores, signed 32-bit little-endian
+//   payload byte  28      predicted class (0, 1 or 2)
+//   xor            XOR of the 29 payload bytes
 //
 // Bad input is dropped and flagged on the error LED:
 //   - a wrong checksum
@@ -38,8 +38,8 @@ module nn_packet_controller #(
     output wire [31:0]  core_inputs,
     input  wire         core_done,
     input  wire [127:0] core_hidden_raw,
-    input  wire [63:0]  core_scores,
-    input  wire         core_decision,
+    input  wire [95:0]  core_scores,
+    input  wire [1:0]   core_decision,
 
     // Status: {error, success, busy}
     output wire [2:0]   status
@@ -54,7 +54,7 @@ module nn_packet_controller #(
     localparam [7:0] RESPONSE_HEADER_1 = 8'hA5;
 
     localparam INPUT_BYTES      = 4;
-    localparam PAYLOAD_BYTES    = 25;                  // 16 + 8 + 1
+    localparam PAYLOAD_BYTES    = 29;                  // 16 + 12 + 1
     localparam RESPONSE_BYTES   = PAYLOAD_BYTES + 3;   // headers + checksum
     localparam LAST_BYTE_INDEX  = RESPONSE_BYTES - 1;  // the checksum byte
 
@@ -173,7 +173,7 @@ module nn_packet_controller #(
 
                     WAIT_CORE: begin
                         if (core_done) begin
-                            payload      <= {7'd0, core_decision, core_scores, core_hidden_raw};
+                            payload      <= {6'd0, core_decision, core_scores, core_hidden_raw};
                             send_index   <= 5'd0;
                             response_xor <= 8'd0;
                             state        <= SEND_BYTE;

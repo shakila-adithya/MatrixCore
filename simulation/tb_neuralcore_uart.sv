@@ -1,16 +1,19 @@
 `timescale 1ns/1ps
 
-// End-to-end test of neuralcore_top through its UART pins.
+// End-to-end test of neuralcore_top through its UART pins, checked against the Python model
+// (nn_vectors_pkg holds the expected hidden values, scores and class for every input).
 //
-// A scaled-down clock keeps the timeout short: 1 MHz clock, 10 kbaud (100
-// clocks per bit), timeout = CLK_HZ/10 = 100 000 clocks.
+// A scaled-down clock keeps the timeout short: 1 MHz clock, 10 kbaud (100 clocks per bit),
+// timeout = CLK_HZ/10 = 100 000 clocks.
 module tb_neuralcore_uart;
-    import nn_reference_pkg::*;
+    import nn_vectors_pkg::*;
 
     localparam CLK_HZ = 1000000;
     localparam BAUD   = 10000;
     localparam CPB    = CLK_HZ / BAUD;
     localparam TIMEOUT_CYCLES = CLK_HZ / 10;
+    localparam RESPONSE_BYTES = 32;
+    localparam PAYLOAD_BYTES  = 29;
 
     reg clk = 1'b0;
     always #500 clk = ~clk;
@@ -24,9 +27,6 @@ module tb_neuralcore_uart;
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
         .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led)
     );
-
-    wire [127:0] w1, w2;
-    nn_weights_rom rom (.layer1_weights(w1), .layer2_weights(w2));
 
     // ---- Monitor: collects every byte the board transmits -------------
     reg  [7:0] observed [0:63];
@@ -45,7 +45,7 @@ module tb_neuralcore_uart;
         end else begin
             if (mon_error) $fatal(1, "TX framing error");
             if (mon_valid) begin
-                if (received >= 28) $fatal(1, "Extra TX byte");
+                if (received >= RESPONSE_BYTES) $fatal(1, "Extra TX byte");
                 observed[received] <= mon_data;
                 received <= received + 1;
             end
@@ -85,24 +85,26 @@ module tb_neuralcore_uart;
     // ---- Checking -------------------------------------------------------
     integer requests = 0;
 
-    task automatic check_response(input [31:0] x);
-        logic [199:0] expected;
-        reg   [7:0]   sum;
-        integer       i;
+    // The board must answer with the Python model's result for vector number `index`.
+    task automatic check_response(input int index);
+        logic [8*PAYLOAD_BYTES-1:0] expected;
+        reg   [7:0] sum;
+        integer     i;
         begin
-            expected = expected_payload(x, w1, w2);
-            wait (received == 28);
+            expected = {expected_class(index), expected_scores(index), expected_hidden(index)};
+            wait (received == RESPONSE_BYTES);
             repeat (50) @(negedge clk);
             if (observed[0] !== 8'h6B || observed[1] !== 8'hA5)
-                $fatal(1, "Response header wrong for x=%h", x);
+                $fatal(1, "Response header wrong for vector %0d", index);
             sum = 8'd0;
-            for (i = 0; i < 25; i = i + 1) begin
+            for (i = 0; i < PAYLOAD_BYTES; i = i + 1) begin
                 if (observed[2+i] !== expected[8*i +: 8])
-                    $fatal(1, "x=%h payload byte %0d expected %h got %h",
-                           x, i, expected[8*i +: 8], observed[2+i]);
+                    $fatal(1, "vector %0d payload byte %0d expected %h got %h",
+                           index, i, expected[8*i +: 8], observed[2+i]);
                 sum = sum ^ observed[2+i];
             end
-            if (observed[27] !== sum) $fatal(1, "Response checksum wrong for x=%h", x);
+            if (observed[RESPONSE_BYTES-1] !== sum)
+                $fatal(1, "Response checksum wrong for vector %0d", index);
             if (led !== 3'b010) $fatal(1, "LEDs after success should be 010, got %b", led);
             requests = requests + 1;
             @(negedge clk);
@@ -128,11 +130,11 @@ module tb_neuralcore_uart;
     endtask
 
     // ---- Scenarios ------------------------------------------------------
-    localparam [31:0] RAINY = {8'd1, 8'hFF, 8'd2, 8'd3};  // 3, 2, -1, 1
-    localparam [31:0] SUNNY = {8'd0, 8'd2, 8'hFE, 8'hFD}; // -3, -2, 2, 0
+    // Vectors 0..49 are setosa, 50..99 versicolor, 100..149 virginica.
+    localparam int SETOSA = 0, VERSICOLOR = 60, VIRGINICA = 120;
 
     integer i;
-    reg [31:0] x;
+    int index;
 
     initial begin
         repeat (5) @(negedge clk);
@@ -140,15 +142,15 @@ module tb_neuralcore_uart;
         repeat (10) @(negedge clk);
 
         // 1. a valid request
-        send_request(RAINY, 1'b0);
-        check_response(RAINY);
+        send_request(vector_input(SETOSA), 1'b0);
+        check_response(SETOSA);
 
         // 2. wrong checksum is rejected and flagged, then a good one works
-        send_request(SUNNY, 1'b1);
+        send_request(vector_input(VERSICOLOR), 1'b1);
         expect_silence("bad checksum");
         if (led !== 3'b100) $fatal(1, "Bad checksum should light the error LED, got %b", led);
-        send_request(SUNNY, 1'b0);
-        check_response(SUNNY);
+        send_request(vector_input(VERSICOLOR), 1'b0);
+        check_response(VERSICOLOR);
 
         // 3. junk before the header is skipped
         send_byte(8'h00);
@@ -156,8 +158,8 @@ module tb_neuralcore_uart;
         send_byte(8'hA5);   // a repeated first header byte is still fine
         send_byte(8'h13);   // not a second header byte: start over
         send_byte(8'hFF);
-        send_request(RAINY, 1'b0);
-        check_response(RAINY);
+        send_request(vector_input(VIRGINICA), 1'b0);
+        check_response(VIRGINICA);
 
         // 4. a request that stalls half way times out, then recovery works
         send_byte(8'hA5);
@@ -167,23 +169,23 @@ module tb_neuralcore_uart;
         repeat (TIMEOUT_CYCLES + 2000) @(negedge clk);
         if (led !== 3'b100) $fatal(1, "Timeout should light the error LED, got %b", led);
         if (received !== 0) $fatal(1, "Timed-out request must not be answered");
-        send_request(SUNNY, 1'b0);
-        check_response(SUNNY);
+        send_request(vector_input(SETOSA), 1'b0);
+        check_response(SETOSA);
 
         // 5. reset while the answer is being sent, then a fresh request works
-        send_request(RAINY, 1'b0);
+        send_request(vector_input(VIRGINICA), 1'b0);
         wait (received >= 5);
         reset_board();
         if (led !== 3'b000) $fatal(1, "LEDs should be clear after reset, got %b", led);
         expect_silence("after reset");
-        send_request(SUNNY, 1'b0);
-        check_response(SUNNY);
+        send_request(vector_input(VERSICOLOR), 1'b0);
+        check_response(VERSICOLOR);
 
-        // 6. back-to-back requests with random inputs
+        // 6. back-to-back requests, spread over all the vectors (flowers, extremes, random)
         for (i = 0; i < 12; i = i + 1) begin
-            x = $urandom;
-            send_request(x, 1'b0);
-            check_response(x);
+            index = (i * 37 + 11) % VECTOR_COUNT;
+            send_request(vector_input(index), 1'b0);
+            check_response(index);
         end
 
         $display("ALL NEURALCORE UART TESTS PASSED: %0d requests answered", requests);

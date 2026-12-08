@@ -1,53 +1,96 @@
 """Tests for neuralcore_host. Run: python software/test_neuralcore_host.py"""
+import csv
 import struct
 import unittest
+from pathlib import Path
 
 import neuralcore_host as nc
 
+IRIS_CSV = Path(__file__).resolve().parent.parent / 'training' / 'iris.csv'
+
 
 def fake_response(hidden, scores, decision):
-    payload = struct.pack('<4i2iB', *hidden, *scores, decision)
+    payload = struct.pack('<4i3iB', *hidden, *scores, decision)
     return nc.RESPONSE_HEADER + payload + bytes([nc.checksum(payload)])
 
 
-class ReferenceModel(unittest.TestCase):
-    def test_rainy_day_takes_umbrella(self):
-        r = nc.reference([3, 2, -1, 1])
-        self.assertEqual(r['hidden'], [12, 8, 8, -11])
-        self.assertEqual(r['activated'], [12, 8, 8, 0])
-        self.assertEqual(r['scores'], [68, -28])
-        self.assertEqual(r['decision'], 0)
+def load_flowers():
+    with open(IRIS_CSV, encoding='utf-8') as f:
+        rows = list(csv.DictReader(f))
+    return [([float(v) for v in list(r.values())[:4]], r['species']) for r in rows]
 
-    def test_sunny_day_leaves_umbrella(self):
-        r = nc.reference([-3, -2, 2, 0])
-        self.assertEqual(r['hidden'], [-12, -11, -6, 12])
-        self.assertEqual(r['activated'], [0, 0, 0, 12])
-        self.assertEqual(r['scores'], [-12, 24])
-        self.assertEqual(r['decision'], 1)
 
-    def test_mixed_day_has_two_positive_scores(self):
-        # average cloud, slightly dry, warm and windy: both choices get support
-        r = nc.reference([0, -1, 1, 1])
-        self.assertEqual(r['hidden'], [-2, -5, 3, 2])
-        self.assertEqual(r['activated'], [0, 0, 3, 2])
-        self.assertEqual(r['scores'], [4, 1])
-        self.assertEqual(r['decision'], 0)
+class TrainedModel(unittest.TestCase):
+    def setUp(self):
+        self.model = nc.load_model()
 
-    def test_weights_are_varied_not_mostly_zero(self):
-        w = nc.load_weights()
-        for name in ('layer1', 'layer2'):
-            zeros = sum(v == 0 for row in w[name] for v in row)
-            self.assertLessEqual(zeros, 2, f'{name} has {zeros} zero weights')
+    def test_model_shape(self):
+        m = self.model
+        self.assertEqual(len(m['features']), 4)
+        self.assertEqual(m['classes'], ['setosa', 'versicolor', 'virginica'])
+        self.assertEqual(len(m['layer1']['weights']), 4)
+        self.assertEqual(len(m['layer2']['weights']), 3)
+        for layer in ('layer1', 'layer2'):
+            for row in m[layer]['weights']:
+                self.assertEqual(len(row), 4)
+                self.assertTrue(all(-128 <= w <= 127 for w in row))
 
-    def test_clamp_limits_hidden_values_to_int8(self):
+    def test_typical_flowers_are_classified_correctly(self):
+        for example in self.model['examples']:
+            species, _ = nc.classify(example['features'], self.model)
+            self.assertEqual(species, example['class'])
+
+    def test_int8_accuracy_over_all_flowers(self):
+        flowers = load_flowers()
+        hits = sum(nc.classify(raw, self.model)[0] == name for raw, name in flowers)
+        self.assertGreaterEqual(hits / len(flowers), 0.95, f'{hits}/{len(flowers)} correct')
+
+    def test_recorded_test_accuracy_is_good(self):
+        acc = self.model['accuracy']
+        self.assertGreaterEqual(acc['int8_test'], 0.93)
+        self.assertGreaterEqual(acc['cross_validation_int8'], 0.93)
+
+    def test_hidden_values_stay_in_range(self):
+        for raw, _ in load_flowers():
+            r = nc.reference(nc.quantize_features(raw, self.model), self.model)
+            self.assertTrue(all(0 <= v <= 127 for v in r['activated']))
+
+
+class IntegerModel(unittest.TestCase):
+    def test_relu_clamp(self):
         self.assertEqual(nc.relu_clamp(-5), 0)
         self.assertEqual(nc.relu_clamp(127), 127)
         self.assertEqual(nc.relu_clamp(500), 127)
 
+    def test_bias_and_arithmetic_shift(self):
+        model = {
+            'layer1': {'weights': [[1, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+                       'bias': [0, -1], 'shift': 1},
+            'layer2': {'weights': [[0, 0, 0, 0]] * 3, 'bias': [0, 0, 0]},
+        }
+        # (-5 + 0) >> 1 = -3 and (-5 - 1) >> 1 = -3: rounds towards minus infinity
+        r = nc.reference([-5, 0, 0, 0], model)
+        self.assertEqual(r['hidden'][:2], [-3, -3])
+        self.assertEqual(r['activated'][:2], [0, 0])
+
+    def test_tie_goes_to_lowest_index(self):
+        model = {
+            'layer1': {'weights': [[0] * 4] * 4, 'bias': [0] * 4, 'shift': 0},
+            'layer2': {'weights': [[0] * 4] * 3, 'bias': [5, 5, 5]},
+        }
+        self.assertEqual(nc.reference([0, 0, 0, 0], model)['decision'], 0)
+        model['layer2']['bias'] = [1, 7, 7]
+        self.assertEqual(nc.reference([0, 0, 0, 0], model)['decision'], 1)
+
+    def test_feature_quantisation_rounds_half_up_and_clamps(self):
+        model = {'features': [{'mean': 0.0, 'std': 1.0}] * 4, 'input_scale': 32}
+        self.assertEqual(nc.quantize_features([0.015625, -0.015625, 100.0, -100.0], model),
+                         [1, 0, 127, -128])
+
     def test_rejects_bad_inputs(self):
         for bad in ([1, 2, 3], [1, 2, 3, 128], [1, 2, 3, 1.5], 'abcd'):
             with self.assertRaises(ValueError):
-                nc.reference(bad)
+                nc.validate(bad)
 
 
 class Packets(unittest.TestCase):
@@ -56,12 +99,15 @@ class Packets(unittest.TestCase):
         self.assertEqual(pkt, bytes([0xA5, 0x6B, 3, 2, 0xFF, 1, 3 ^ 2 ^ 0xFF ^ 1]))
 
     def test_decode_round_trip(self):
-        r = nc.reference([3, 2, -1, 1])
+        r = nc.reference([10, -20, 30, -40])
         got = nc.decode(fake_response(r['hidden'], r['scores'], r['decision']))
         self.assertEqual(got, {k: r[k] for k in ('hidden', 'scores', 'decision')})
 
+    def test_response_is_32_bytes(self):
+        self.assertEqual(len(fake_response([1, 2, 3, 4], [5, 6, 7], 2)), nc.RESPONSE_LENGTH)
+
     def test_decode_rejects_corruption(self):
-        good = fake_response([1, 2, 3, 4], [5, 6], 1)
+        good = fake_response([1, 2, 3, 4], [5, 6, 7], 1)
         with self.assertRaises(ValueError):
             nc.decode(good[:-1])
         with self.assertRaises(ValueError):

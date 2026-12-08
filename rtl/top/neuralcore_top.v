@@ -5,8 +5,9 @@
 //   PC --UART--> uart_rx --> nn_packet_controller --> nn_inference_core
 //   PC <--UART-- uart_tx <--/                          (matrix engine + ReLU)
 //
-// The PC sends 4 input values and gets back the hidden values, the two scores
-// and the decision. See nn_packet_controller.v for the packet format.
+// The PC sends 4 input values (the measurements of an iris flower) and gets back the
+// hidden values, the three scores and the predicted species. See nn_packet_controller.v
+// for the packet format.
 //
 // ENGINE picks the matrix architecture: 0 sequential, 1 parallel, 2 systolic.
 // LED[0] busy, LED[1] last request succeeded, LED[2] last request failed.
@@ -58,8 +59,8 @@ module neuralcore_top #(
     wire         core_busy;
     wire         core_done;
     wire [127:0] core_hidden_raw;
-    wire [63:0]  core_scores;
-    wire         core_decision;
+    wire [95:0]  core_scores;
+    wire [1:0]   core_decision;
 
     nn_inference_core #(.ENGINE(ENGINE)) network (
         .clk(clk), .reset(reset),

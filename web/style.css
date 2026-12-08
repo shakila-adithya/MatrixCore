@@ -236,3 +236,11 @@ header p { max-width: 760px; margin-bottom: 12px; }
 .seg button:last-child { border-radius: 0 4px 4px 0; }
 .seg button.sel { background: var(--ink); color: var(--paper); border-color: var(--ink); position: relative; }
 @media (max-width: 880px) { .engine { margin-left: 0; width: 100%; } }
+
+/* ---- iris version ---- */
+.grid { font-size: 12.5px; }
+.grid.v { grid-template-columns: calc(var(--cell) * 1.35); }
+#accuracy { color: var(--ink); }
+.presets { margin-left: 14px; text-transform: none; letter-spacing: 0; }
+button.small { min-width: 0; padding: 2px 10px; font-size: 12.5px; margin-right: 6px; }
+.inputs .row { gap: 8px; }

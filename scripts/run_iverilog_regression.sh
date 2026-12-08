@@ -47,6 +47,6 @@ bash scripts/run_nn_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "Matrix and UART suites: 5/5, neural network suites: 3/3"
+echo "Matrix and UART suites: 5/5, neural network suites: 4/4"
 echo "Logs: $LOG"
 echo "========================================"

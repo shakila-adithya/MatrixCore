@@ -1,23 +1,24 @@
 `timescale 1ns/1ps
 
-// Runs the whole neural network on one input vector:
+// Runs the whole trained network on one input vector (the iris classifier):
 //
-//     inputs --> layer 1 (W1 x) --> ReLU + clamp --> layer 2 (W2 x) --> scores
+//   inputs -> layer 1 (W1 x) -> + bias, >> shift -> ReLU -> layer 2 (W2 x) -> + bias -> argmax
 //
-// One matrix engine is shared by both layers: it is started twice, first with
-// the layer 1 weights and then with the layer 2 weights.
+// One matrix engine is shared by both layers: it is started twice, first with the layer 1
+// weights and then with the layer 2 weights. The weights, biases and shift come from
+// nn_weights_rom (generated from the trained model).
 //
-// A vector is passed to the matrix engine as column 0 of matrix B (the other
-// columns are zero), so column 0 of the result C holds W x.
+// A vector is passed to the matrix engine as column 0 of matrix B (the other columns are
+// zero), so column 0 of the result C holds W x.
 //
 // Vectors are packed little-endian:
 //   inputs      4 x signed  8 bit, element i at [8*i  +: 8]
-//   hidden_raw  4 x signed 32 bit, element i at [32*i +: 32]   (before ReLU)
-//   scores      2 x signed 32 bit, element i at [32*i +: 32]
-//   decision    index of the higher score (a tie gives 0)
+//   hidden_raw  4 x signed 32 bit, element i at [32*i +: 32]   (after bias and shift, before ReLU)
+//   scores      3 x signed 32 bit, element i at [32*i +: 32]
+//   decision    index of the highest score (ties go to the lowest index)
 //
-// Pulse start for one cycle while idle. done pulses for one cycle when the
-// outputs are valid, and the outputs then hold until the next run.
+// Pulse start for one cycle while idle. done pulses for one cycle when the outputs are valid,
+// and the outputs then hold until the next run.
 module nn_inference_core #(
     parameter ENGINE = 2
 ) (
@@ -29,19 +30,25 @@ module nn_inference_core #(
     output wire         busy,
     output reg          done,
     output wire [127:0] hidden_raw,
-    output wire [63:0]  scores,
-    output wire         decision
+    output wire [95:0]  scores,
+    output wire [1:0]   decision
 );
 
     // ------------------------------------------------------------------
-    // Weights
+    // Trained parameters
     // ------------------------------------------------------------------
     wire [127:0] layer1_weights;
+    wire [127:0] layer1_bias;
+    wire [4:0]   layer1_shift;
     wire [127:0] layer2_weights;
+    wire [95:0]  layer2_bias;
 
     nn_weights_rom weights (
         .layer1_weights(layer1_weights),
-        .layer2_weights(layer2_weights)
+        .layer1_bias(layer1_bias),
+        .layer1_shift(layer1_shift),
+        .layer2_weights(layer2_weights),
+        .layer2_bias(layer2_bias)
     );
 
     // ------------------------------------------------------------------
@@ -92,34 +99,48 @@ module nn_inference_core #(
     );
 
     // ------------------------------------------------------------------
-    // ReLU + clamp between the layers (one block per hidden neuron)
+    // Between the layers: bias, shift, ReLU + clamp (one block per hidden neuron)
     // ------------------------------------------------------------------
-    reg  [127:0] hidden_reg;       // layer 1 result, before ReLU
+    reg  [127:0] layer1_sums;      // layer 1 engine result, before bias and shift
+    wire [127:0] hidden_scaled;    // after bias and shift, before ReLU
     wire [31:0]  hidden_activated; // after ReLU + clamp, 4 x int8
 
     genvar neuron;
     generate
-        for (neuron = 0; neuron < 4; neuron = neuron + 1) begin : ACTIVATION
+        for (neuron = 0; neuron < 4; neuron = neuron + 1) begin : HIDDEN
+            bias_shift scale (
+                .accumulator(layer1_sums[32*neuron +: 32]),
+                .bias(layer1_bias[32*neuron +: 32]),
+                .shift(layer1_shift),
+                .result(hidden_scaled[32*neuron +: 32])
+            );
+
             relu_clamp relu (
-                .value(hidden_reg[32*neuron +: 32]),
+                .value(hidden_scaled[32*neuron +: 32]),
                 .activated(hidden_activated[8*neuron +: 8])
             );
         end
     endgenerate
 
     // ------------------------------------------------------------------
-    // Output registers
+    // Output: three scores and the winning class
     // ------------------------------------------------------------------
-    reg [63:0] scores_reg;
-    reg        decision_reg;
+    // Layer 2 result: score k is C[k][0] plus its bias.
+    wire signed [31:0] new_score0 = $signed(engine_c[32*(4*0) +: 32]) + $signed(layer2_bias[0  +: 32]);
+    wire signed [31:0] new_score1 = $signed(engine_c[32*(4*1) +: 32]) + $signed(layer2_bias[32 +: 32]);
+    wire signed [31:0] new_score2 = $signed(engine_c[32*(4*2) +: 32]) + $signed(layer2_bias[64 +: 32]);
 
-    assign hidden_raw = hidden_reg;
+    // Highest score wins; on a tie the lowest index wins.
+    wire [1:0] new_class = (new_score1 > new_score0)
+                         ? ((new_score2 > new_score1) ? 2'd2 : 2'd1)
+                         : ((new_score2 > new_score0) ? 2'd2 : 2'd0);
+
+    reg [95:0] scores_reg;
+    reg [1:0]  decision_reg;
+
+    assign hidden_raw = hidden_scaled;
     assign scores     = scores_reg;
     assign decision   = decision_reg;
-
-    // Layer 2 result: score 0 is C[0][0], score 1 is C[1][0].
-    wire signed [31:0] new_score0 = engine_c[32*(4*0) +: 32];
-    wire signed [31:0] new_score1 = engine_c[32*(4*1) +: 32];
 
     // ------------------------------------------------------------------
     // Control
@@ -127,7 +148,7 @@ module nn_inference_core #(
     localparam IDLE     = 3'd0;  // wait for start
     localparam RUN_L1   = 3'd1;  // start the engine with layer 1 weights
     localparam WAIT_L1  = 3'd2;  // wait for the layer 1 product
-    localparam ACTIVATE = 3'd3;  // ReLU, then load layer 2 operands
+    localparam ACTIVATE = 3'd3;  // bias, shift and ReLU, then load layer 2 operands
     localparam RUN_L2   = 3'd4;  // start the engine with layer 2 weights
     localparam WAIT_L2  = 3'd5;  // wait for the layer 2 product
     localparam FINISH   = 3'd6;  // raise done
@@ -142,9 +163,9 @@ module nn_inference_core #(
             state        <= IDLE;
             engine_a     <= 128'd0;
             engine_b     <= 128'd0;
-            hidden_reg   <= 128'd0;
-            scores_reg   <= 64'd0;
-            decision_reg <= 1'b0;
+            layer1_sums  <= 128'd0;
+            scores_reg   <= 96'd0;
+            decision_reg <= 2'd0;
             done         <= 1'b0;
         end else begin
             done <= 1'b0;
@@ -162,8 +183,8 @@ module nn_inference_core #(
 
                 WAIT_L1: begin
                     if (engine_done) begin
-                        hidden_reg <= column_to_vector(engine_c);
-                        state      <= ACTIVATE;
+                        layer1_sums <= column_to_vector(engine_c);
+                        state       <= ACTIVATE;
                     end
                 end
 
@@ -177,8 +198,8 @@ module nn_inference_core #(
 
                 WAIT_L2: begin
                     if (engine_done) begin
-                        scores_reg   <= {new_score1, new_score0};
-                        decision_reg <= (new_score1 > new_score0);
+                        scores_reg   <= {new_score2, new_score1, new_score0};
+                        decision_reg <= new_class;
                         state        <= FINISH;
                     end
                 end

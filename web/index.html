@@ -22,12 +22,12 @@
         <span id="cycles" class="cycles" title="Clock cycles for one 4×4 multiply, measured in simulation"></span>
       </div>
     </div>
-    <p>A small neural network built on FPGA matrix multiplication. Each layer is one matrix multiply followed by ReLU. Example shown: deciding whether to take an umbrella from four weather readings.</p>
+    <p>A small neural network built on FPGA matrix multiplication. Example shown: telling three kinds of iris flower apart from four measurements. <span id="accuracy"></span></p>
   </header>
 
   <section class="stage">
     <div class="card diagram">
-      <svg id="net" viewBox="0 0 760 420" role="img" aria-label="Network with 4 weather readings, 4 hidden neurons and 2 choices"></svg>
+      <svg id="net" viewBox="0 0 760 420" role="img" aria-label="Network with 4 flower measurements, 4 hidden neurons and 3 species"></svg>
       <ul class="legend">
         <li><i class="swatch pos"></i>Boosts the next neuron</li>
         <li><i class="swatch neg"></i>Reduces it</li>
@@ -38,9 +38,9 @@
     <aside class="card">
       <ol id="steps" class="steps">
         <li>Layer 1: multiply</li>
-        <li>ReLU: drop negatives</li>
+        <li>Bias, shift, ReLU</li>
         <li>Layer 2: multiply</li>
-        <li>Result: pick the winner</li>
+        <li>Result: the species</li>
       </ol>
 
       <h2 id="layerTitle">Ready</h2>
@@ -49,7 +49,7 @@
       <div class="equation">
         <div class="block"><span class="cap" id="capW">Weights</span><div id="matrix" class="grid w" aria-label="Weight matrix"></div></div>
         <span class="op">×</span>
-        <div class="block"><span class="cap" id="capX">Readings</span><div id="vector" class="grid v" aria-label="Input values"></div></div>
+        <div class="block"><span class="cap" id="capX">Inputs</span><div id="vector" class="grid v" aria-label="Input values"></div></div>
         <span class="op">=</span>
         <div class="block"><span class="cap" id="capZ">Result</span><div id="result" class="grid v" aria-label="Result values"></div></div>
       </div>
@@ -68,11 +68,12 @@
       </div>
     </div>
     <div class="group">
-      <span class="groupLabel">Today's weather <em>(0 = a typical day)</em></span>
+      <span class="groupLabel">Flower measurements <span id="presets" class="presets"></span></span>
       <div id="inputs" class="inputs"></div>
     </div>
   </section>
 </main>
+<script src="model.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

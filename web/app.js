@@ -1,45 +1,43 @@
 (() => {
-  // ---- The network: 4 inputs -> 4 hidden neurons (ReLU) -> 2 outputs ------
-  // Both weight matrices are padded to 4x4, the size MatrixCore works on.
-  // Story: "Should I take an umbrella?"  Each reading is measured against a
-  // typical day: 0 = typical, negative = less than usual, positive = more.
-  const INPUTS = ["Cloud cover", "Humidity", "Temperature", "Wind"];
-  const ENDS = [["clear", "overcast"], ["dry", "damp"], ["cold", "hot"], ["calm", "strong"]];
-  const HIDDEN = ["Rain clouds", "Damp air", "Stormy", "Nice day"];
-  const CHOICES = ["Take umbrella", "Leave it home"];
-
-  //            cloud humid temp wind
-  const W1 = [
-    [ 2,  2, -1,  1],   // Rain clouds: cloudy, humid, cool, a little windy
-    [ 1,  2, -2, -1],   // Damp air:    humid and cool, calm
-    [ 2, -1, -1,  3],   // Stormy:      cloudy and very windy
-    [-2, -1,  2, -1],   // Nice day:    clear, dry, warm and calm
-  ];
-  //            rain damp storm nice
-  const W2 = [
-    [ 3,  2,  2, -1],   // Take umbrella:  rain, damp air and storm; a nice day lowers it
-    [-1, -1, -1,  2],   // Leave it home:  a nice day; rain, damp air and storm lower it
-    [ 0,  0,  0,  0],   // padding: the engine works on 4x4
-    [ 0,  0,  0,  0],
-  ];
+  // ---- The network: 4 measurements -> 4 hidden neurons (ReLU) -> 3 species ----
+  // Everything about the model (weights, biases, scaling, names, accuracy) comes from
+  // model.js, which is generated from software/nn_model.json. Both weight matrices are
+  // padded to 4x4, the size MatrixCore works on.
+  const M = NN_MODEL;
+  const INPUTS = M.features.map(f => f.name);
+  const HIDDEN = M.hidden_names;
+  const CLASSES = M.classes;
+  const SHIFT = M.layer1.shift;
+  const pad4 = rows => [...rows, ...Array(4 - rows.length).fill([0, 0, 0, 0])];
+  const W1 = pad4(M.layer1.weights);
+  const W2 = pad4(M.layer2.weights);
+  const B1 = M.layer1.bias;
+  const B2 = M.layer2.bias;
   const weights = [W1, W2];
-  const x = [3, 2, -1, 1];
+
+  const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // Same arithmetic as quantize_features in software/neuralcore_host.py.
+  const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
+
+  let raw = M.examples[1].features.slice();     // measurements in cm
+  let x = raw.map((v, i) => quantise(v, M.features[i])); // int8 inputs of the network
 
   const matVec = (W, v) => W.map(row => row.reduce((s, w, i) => s + w * v[i], 0));
   const relu = v => Math.max(0, v);
-  const fmt = n => (n < 0 ? `(−${-n})` : `${n}`);
+  const requant = (acc, i) => Math.floor((acc + B1[i]) / 2 ** SHIFT); // (acc + bias) >>> shift
+  const argmax = v => v.reduce((best, a, i) => (a > v[best] ? i : best), 0); // ties: lowest index
   const minus = n => (n < 0 ? `−${-n}` : `${n}`);
-  const nameOf = (L, j) => (L === 0 ? HIDDEN[j] : CHOICES[j]);
+  const nameOf = (L, j) => (L === 0 ? HIDDEN[j] : CLASSES[j]);
 
   // ---- Diagram -----------------------------------------------------------
   const NS = "http://www.w3.org/2000/svg";
   const COL_X = [150, 380, 590];
   const yRow = i => 70 + i * 90;
-  const yOut = i => 160 + i * 100;
+  const yOut = i => 115 + i * 100;
   const pos = [
-    x.map((_, i) => [COL_X[0], yRow(i)]),
+    [0, 1, 2, 3].map(i => [COL_X[0], yRow(i)]),
     [0, 1, 2, 3].map(i => [COL_X[1], yRow(i)]),
-    [0, 1].map(i => [COL_X[2], yOut(i)]),
+    [0, 1, 2].map(i => [COL_X[2], yOut(i)]),
   ];
 
   const svg = document.getElementById("net");
@@ -51,7 +49,7 @@
   };
   const label = (text, attrs) => { const t = el("text", attrs); t.textContent = text; return t; };
 
-  ["Weather", "Hidden layer", "Decision"].forEach((t, c) =>
+  ["Measurements", "Hidden layer", "Species"].forEach((t, c) =>
     label(t, { x: COL_X[c], y: 26, "text-anchor": "middle", class: "colLabel" }));
 
   const lineGroup = el("g");
@@ -63,7 +61,7 @@
         return el("line", {
           x1: from[0], y1: from[1], x2: to[0], y2: to[1],
           stroke: w >= 0 ? "var(--pos)" : "var(--neg)",
-          "stroke-width": w === 0 ? 0 : 0.6 + Math.abs(w) * 0.9,
+          "stroke-width": w === 0 ? 0 : 0.5 + (Math.abs(w) / 127) * 6,
           "stroke-linecap": "round",
           opacity: 0.22,
         }, lineGroup);
@@ -85,22 +83,25 @@
   // names next to the nodes
   pos[0].forEach(([cx, cy], i) => label(INPUTS[i], { x: cx - 36, y: cy, "text-anchor": "end", class: "tag" }));
   pos[1].forEach(([cx, cy], i) => label(HIDDEN[i], { x: cx, y: cy + 40, "text-anchor": "middle", class: "tag" }));
-  const outTags = pos[2].map(([cx, cy], i) => label(CHOICES[i], { x: cx + 38, y: cy, class: "tag" }));
+  const outTags = pos[2].map(([cx, cy], i) => label(CLASSES[i], { x: cx + 38, y: cy, class: "tag" }));
 
-  const SCALE = [4, 12, 40];
-  function showNode(c, i, value, visible = true) {
+  // How big a value must be to fill a node completely. Raw sums are large, the rest is small.
+  const SCALE = { input: 100, acc1: 4000, hidden: 64, acc2: 8000, score: 4000 };
+  function showNode(c, i, value, scale, visible = true) {
     const n = nodes[c][i];
     if (!visible) { n.txt.textContent = ""; n.fill.setAttribute("fill-opacity", 0); return; }
     const v = Math.round(value);
-    n.txt.textContent = minus(v);
+    const text = minus(v);
+    n.txt.textContent = text;
+    n.txt.setAttribute("font-size", text.length > 4 ? 12 : text.length > 3 ? 14 : 17);
     n.fill.setAttribute("fill", v < 0 ? "var(--neg)" : "var(--pos)");
-    n.fill.setAttribute("fill-opacity", Math.min(0.85, Math.abs(v) / SCALE[c] * 0.85));
+    n.fill.setAttribute("fill-opacity", Math.min(0.85, Math.abs(v) / scale * 0.85));
   }
 
   function resetView() {
-    x.forEach((v, i) => showNode(0, i, v));
-    nodes[1].forEach((_, i) => showNode(1, i, 0, false));
-    nodes[2].forEach((_, i) => showNode(2, i, 0, false));
+    x.forEach((v, i) => showNode(0, i, v, SCALE.input));
+    nodes[1].forEach((_, i) => showNode(1, i, 0, 1, false));
+    nodes[2].forEach((_, i) => showNode(2, i, 0, 1, false));
     nodes[2].forEach(n => n.ring.setAttribute("opacity", 0));
     outTags.forEach(t => t.classList.remove("win"));
     links.flat(2).forEach(l => l.setAttribute("opacity", 0.22));
@@ -140,7 +141,7 @@
     }));
 
     const vec = $("vector"); vec.replaceChildren();
-    v.forEach((a, i) => vec.appendChild(cell(minus(a), (i < 0 ? "" : "") + (a < 0 ? "neg" : ""))));
+    v.forEach(a => vec.appendChild(cell(minus(a), a < 0 ? "neg" : "")));
 
     const out = $("result"); out.replaceChildren();
     res.forEach((a, i) => {
@@ -150,8 +151,10 @@
     });
   }
 
-  const NAMES1 = { w: "Layer 1 weights", x: "Readings", z: "Neurons" };
-  const NAMES2 = { w: "Layer 2 weights", x: "Neurons", z: "Scores" };
+  const NAMES1 = { w: "Layer 1 weights", x: "Inputs", z: "Sums" };
+  const NAMES1H = { w: "Layer 1 weights", x: "Inputs", z: "Neurons" };
+  const NAMES2 = { w: "Layer 2 weights", x: "Neurons", z: "Sums" };
+  const NAMES2S = { w: "Layer 2 weights", x: "Neurons", z: "Scores" };
   const EMPTY = [null, null, null, null];
 
   // ---- Timing helpers (pausable, cancellable) -----------------------------
@@ -179,8 +182,11 @@
   const wait = (ms, id) => tween(ms, () => {}, id);
 
   // ---- Stages ------------------------------------------------------------
-  let h = [];  // hidden values before ReLU
-  let y = [];  // output scores
+  let acc1 = [];    // layer 1 sums
+  let hid = [];     // after bias and shift, before ReLU
+  let acc2 = [];    // layer 2 sums
+  let scores = [];  // layer 2 sums plus bias
+  let decision = 0;
 
   function pulse(from, to, color) {
     const c = el("circle", { r: 4, fill: color, cx: from[0], cy: from[1] }, pulseGroup);
@@ -204,7 +210,7 @@
     },
     systolic: {
       cycles: 12,
-      note: "Readings move through a grid in a wave, and each cell keeps a running sum.",
+      note: "Inputs move through a grid in a wave, and each cell keeps a running sum.",
     },
   };
   let engineMode = "systolic"; // what the board is built with by default
@@ -216,25 +222,25 @@
   async function multiplyLayer(L, input, id) {
     const W = weights[L];
     const names = L === 0 ? NAMES1 : NAMES2;
-    const pad = L === 1 ? [2, 3] : [];
+    const scale = L === 0 ? SCALE.acc1 : SCALE.acc2;
     const n = pos[L + 1].length;
     const rows = [...Array(n).keys()];
+    const pad = [...Array(4).keys()].filter(r => r >= n);
     const totals = rows.map(j => W[j].reduce((s, w, i) => s + w * input[i], 0));
     const res = [null, null, null, null];
-    if (L === 1) { res[2] = 0; res[3] = 0; }
+    pad.forEach(r => { res[r] = 0; });
     const draw = row => drawEquation({ W, v: input, res, row, padRows: pad, names });
 
     if (engineMode === "sequential") {
       // one neuron after the other
       for (const j of rows) {
-        const terms = W[j].map((w, i) => `${fmt(w)}×${fmt(input[i])}`).join(" + ");
-        say(`${nameOf(L, j)}\n= ${terms} = ${minus(totals[j])}`);
+        say(`${nameOf(L, j)}\n= sum of 4 products\n= ${minus(totals[j])}`);
         draw(j);
         setLinks(L, j, 0.9);
         const moves = W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], pulseColor(w)));
         await tween(650, t => moves.forEach(m => m(t)), id);
         pulseGroup.replaceChildren();
-        await tween(350, t => showNode(L + 1, j, totals[j] * t), id);
+        await tween(350, t => showNode(L + 1, j, totals[j] * t, scale), id);
         setLinks(L, j, 0.22);
         res[j] = totals[j];
         draw(-1);
@@ -247,13 +253,13 @@
       const moves = rows.flatMap(j => W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], pulseColor(w))));
       await tween(650, t => moves.forEach(m => m(t)), id);
       pulseGroup.replaceChildren();
-      await tween(350, t => rows.forEach(j => showNode(L + 1, j, totals[j] * t)), id);
+      await tween(350, t => rows.forEach(j => showNode(L + 1, j, totals[j] * t, scale)), id);
       rows.forEach(j => { setLinks(L, j, 0.22); res[j] = totals[j]; });
       draw(-1);
     } else {
       // systolic: values enter staggered, running sums build up diagonally
       const STEP = 140, TRAVEL = 450;
-      const total = TRAVEL + (INPUTS.length - 1 + n - 1) * STEP;
+      const total = TRAVEL + (4 - 1 + n - 1) * STEP;
       say(`Values enter in a staggered wave.\nEach cell keeps a running sum.`);
       draw(rows);
       const items = rows.flatMap(j => W[j].map((w, i) => ({
@@ -269,11 +275,11 @@
         rows.forEach(j => {
           let partial = 0;
           W[j].forEach((w, i) => { if (ms - (i + j) * STEP >= TRAVEL) partial += w * input[i]; });
-          showNode(L + 1, j, partial);
+          showNode(L + 1, j, partial, scale);
         });
       }, id, true);
       pulseGroup.replaceChildren();
-      rows.forEach(j => { showNode(L + 1, j, totals[j]); res[j] = totals[j]; });
+      rows.forEach(j => { showNode(L + 1, j, totals[j], scale); res[j] = totals[j]; });
       draw(-1);
     }
     return totals;
@@ -284,37 +290,39 @@
       markStep(0);
       title("Layer 1: multiply");
       note(ENGINES[engineMode].note);
-      h = await multiplyLayer(0, x, id);
+      acc1 = await multiplyLayer(0, x, id);
+      hid = acc1.map((a, i) => requant(a, i));
     },
     async id => {
       markStep(1);
-      title("ReLU: drop negatives");
-      const neg = h.map((v, i) => (v < 0 ? i + 1 : null)).filter(Boolean);
-      const names = neg.map(n => HIDDEN[n - 1]).join(" and ");
-      say(neg.length
-        ? `${names} came out negative,\nso ${neg.length > 1 ? "they are" : "it is"} switched off (0).\nThe rest are kept as they are.`
-        : "Every neuron is positive,\nso nothing changes.");
-      note("A negative neuron means that sign is absent today, so it should not count. ReLU turns it to 0.");
-      drawEquation({ W: W1, v: x, res: h, padRows: [], names: NAMES1 });
-      await wait(600, id);
-      await tween(900, t => h.forEach((v, i) => { if (v < 0) showNode(1, i, v * (1 - t)); }), id);
-      drawEquation({ W: W1, v: x, res: h.map(relu), padRows: [], names: NAMES1 });
+      title("Bias, shift, ReLU");
+      say(`Add each neuron's bias, then shift\nright by ${SHIFT} (divide by ${2 ** SHIFT}) to get back\nto small numbers. Negatives become 0.`);
+      note(`Biases: ${B1.map(minus).join(", ")}. The shift keeps every value in the int8 range.`);
+      drawEquation({ W: W1, v: x, res: acc1, names: NAMES1 });
+      await wait(500, id);
+      await tween(900, t => hid.forEach((v, i) => showNode(1, i, acc1[i] + (v - acc1[i]) * t, t < 0.5 ? SCALE.acc1 : SCALE.hidden)), id);
+      drawEquation({ W: W1, v: x, res: hid, names: NAMES1H });
+      await wait(500, id);
+      await tween(700, t => hid.forEach((v, i) => { if (v < 0) showNode(1, i, v * (1 - t), SCALE.hidden); }), id);
+      drawEquation({ W: W1, v: x, res: hid.map(relu), names: NAMES1H });
     },
     async id => {
       markStep(2);
       title("Layer 2: multiply");
-      note("Same engine again, now with the layer 2 weights. Only 2 scores are needed, so the last two rows are zero padding.");
-      y = await multiplyLayer(1, h.map(relu), id);
+      note("Same engine again, with the layer 2 weights. Only 3 sums are needed, so the last row is zero padding.");
+      acc2 = await multiplyLayer(1, hid.map(relu), id);
+      scores = acc2.map((a, j) => a + B2[j]);
+      decision = argmax(scores);
     },
     async id => {
       markStep(3);
-      title("Result: the decision");
-      const win = y[0] >= y[1] ? 0 : 1;
-      say(`${CHOICES[0]} scores ${minus(y[0])}.\n${CHOICES[1]} scores ${minus(y[1])}.\nHigher wins: ${CHOICES[win]}.`);
-      note("Drag the weather sliders below and watch the decision change.");
-      drawEquation({ W: W2, v: h.map(relu), res: [y[0], y[1], 0, 0], padRows: [2, 3], names: NAMES2 });
-      nodes[2][win].ring.setAttribute("opacity", 1);
-      outTags[win].classList.add("win");
+      title("Result: the species");
+      say(`Add each bias to get the scores:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.`);
+      note(`Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
+      drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], names: NAMES2S });
+      await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
+      nodes[2][decision].ring.setAttribute("opacity", 1);
+      outTags[decision].classList.add("win");
       await wait(300, id);
       markStep(4);
     },
@@ -351,7 +359,7 @@
     resetView();
     markStep(-1);
     title("Ready");
-    say("Press Play to send today's weather\nthrough the network.");
+    say("Press Play to send this flower's\nmeasurements through the network.");
     note("Or use Next step to go one stage at a time.");
     drawEquation({ W: W1, v: x, res: EMPTY, names: NAMES1 });
     setButtons();
@@ -379,9 +387,11 @@
       const d = await r.json();
       if (mine !== checkId) return;
       if (d.error) throw new Error(d.error);
-      const h0 = matVec(W1, x);
-      const y0 = matVec(W2, h0.map(relu)).slice(0, 2);
-      const same = JSON.stringify(h0) === JSON.stringify(d.h) && JSON.stringify(y0) === JSON.stringify(d.y);
+      const h0 = matVec(W1, x).map((a, i) => requant(a, i));
+      const y0 = matVec(W2, h0.map(relu)).slice(0, 3).map((a, j) => a + B2[j]);
+      const same = JSON.stringify(h0) === JSON.stringify(d.h)
+        && JSON.stringify(y0) === JSON.stringify(d.y)
+        && argmax(y0) === d.decision;
       const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
       badge.textContent = `computed on ${where} · ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
@@ -404,26 +414,51 @@
   });
   setEngine(engineMode);
 
-  // ---- Input sliders -----------------------------------------------------
+  // ---- Measurement sliders and typical-flower buttons --------------------
   let rerun;
-  x.forEach((v, i) => {
+  const sliders = [];
+  const valueLabels = [];
+
+  function changed() {
+    x = raw.map((v, i) => quantise(v, M.features[i]));
+    reset();
+    checkBackend();
+    clearTimeout(rerun);
+    rerun = setTimeout(() => runStages(true), 350);
+  }
+
+  M.features.forEach((f, i) => {
     const lab = document.createElement("label");
-    lab.innerHTML = `<div class="row">${INPUTS[i]} <span>${minus(v)}</span></div>`;
+    lab.innerHTML = `<div class="row">${f.name} <span></span></div>`;
     const r = document.createElement("input");
-    r.type = "range"; r.min = -4; r.max = 4; r.step = 1; r.value = v;
-    r.setAttribute("aria-label", INPUTS[i]);
-    r.oninput = () => {
-      x[i] = +r.value;
-      lab.querySelector("span").textContent = minus(x[i]);
-      reset();
-      checkBackend();
-      clearTimeout(rerun);
-      rerun = setTimeout(() => runStages(true), 350);
-    };
+    r.type = "range"; r.min = Math.floor(f.min * 10) / 10; r.max = Math.ceil(f.max * 10) / 10;
+    r.step = 0.1; r.value = raw[i];
+    r.setAttribute("aria-label", `${f.name} in ${f.unit}`);
+    const span = lab.querySelector("span");
+    const show = () => { span.textContent = `${raw[i].toFixed(1)} ${f.unit}`; };
+    r.oninput = () => { raw[i] = +r.value; show(); changed(); };
+    show();
     lab.appendChild(r);
-    lab.insertAdjacentHTML("beforeend", `<div class="ends"><span>${ENDS[i][0]}</span><span>${ENDS[i][1]}</span></div>`);
+    sliders.push(r); valueLabels.push(show);
     $("inputs").appendChild(lab);
   });
+
+  M.examples.forEach(ex => {
+    const b = document.createElement("button");
+    b.className = "ghost small";
+    b.textContent = `Typical ${ex.class}`;
+    b.onclick = () => {
+      raw = ex.features.slice();
+      raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
+      changed();
+    };
+    $("presets").appendChild(b);
+  });
+
+  const acc = M.accuracy;
+  $("accuracy").textContent =
+    `Trained on the classic 150-flower iris data set. On ${acc.test_size} flowers it never saw, the int8 network got ` +
+    `${(acc.int8_test * 100).toFixed(1)}% right (${(acc.cross_validation_int8 * 100).toFixed(1)}% in 5-fold cross-validation).`;
 
   reset();
   checkBackend();
