@@ -17,6 +17,16 @@
 //   cmd FF NACK      sent instead of an answer when a command cannot run. Payload (2 bytes):
 //                    the cmd that was refused, then the reason: 01 = busy, 02 = not trained yet.
 //
+//   cmd 10..1E LOADW  p0..p3 = one 32-bit word of the 8-bit network (little-endian) for the matrix
+//                    engines; the word number is cmd - 10 (see nn_inference_core for the order).
+//                    Answer payload (1 byte): 00. Refused while training. TRAIN forgets all words.
+//   cmd 20,21,22 INFER  p0..p3 = four int8 measurements. Runs the 8-bit network on the matrix
+//                    engine 0 sequential, 1 parallel, 2 systolic (cmd - 20), like Mode A's
+//                    request with engine choice. Answer payload (36 bytes): 4 hidden values
+//                    (int32), 3 scores (int32), species, engine, then the cycle counts (u16
+//                    each): whole run, layer 1, layer 2. Refused until all 15 words are loaded.
+//   cmd FF NACK      ... reason 03 = the 8-bit network is not loaded yet.
+//
 // Bad input is dropped and flagged on the error LED, like in Mode A: a wrong checksum, an
 // unknown command, a UART framing error, or a pause longer than CLK_HZ/10 clocks inside a request.
 module trainer_controller #(
@@ -51,6 +61,22 @@ module trainer_controller #(
     input  wire [1:0]   core_class_decision,
     input  wire [671:0] core_network,       // {b2, w2, b1, w1}
 
+    // 8-bit network on the matrix engines (nn_inference_core with WRITABLE_WEIGHTS)
+    output reg          nn_wr_en,
+    output reg  [3:0]   nn_wr_index,
+    output wire [31:0]  nn_wr_data,
+    output reg          nn_start,
+    output reg  [1:0]   nn_engine,
+    output wire [31:0]  nn_inputs,
+    input  wire         nn_done,
+    input  wire [127:0] nn_hidden_raw,
+    input  wire [95:0]  nn_scores,
+    input  wire [1:0]   nn_decision,
+    input  wire [1:0]   nn_engine_used,
+    input  wire [15:0]  nn_cycles_total,
+    input  wire [15:0]  nn_cycles_l1,
+    input  wire [15:0]  nn_cycles_l2,
+
     // Status: {error, success, busy}
     output wire [2:0]   status
 );
@@ -68,6 +94,12 @@ module trainer_controller #(
 
     localparam [7:0] REASON_BUSY        = 8'h01;
     localparam [7:0] REASON_NOT_TRAINED = 8'h02;
+    localparam [7:0] REASON_NOT_LOADED  = 8'h03;
+    localparam [7:0] CMD_LOAD_FIRST = 8'h10;   // 10 .. 1E
+    localparam [7:0] CMD_LOAD_LAST  = 8'h1E;
+    localparam [7:0] CMD_INFER_0    = 8'h20;   // 20 .. 22
+    localparam [7:0] CMD_INFER_2    = 8'h22;
+    localparam [14:0] ALL_WORDS = 15'h7FFF;
 
     localparam REQUEST_BODY_BYTES = 5;   // cmd + 4 payload bytes
     localparam TIMEOUT_CYCLES = CLK_HZ / 10;
@@ -81,6 +113,7 @@ module trainer_controller #(
     localparam [3:0] SEND_BYTE     = 4'd6;
     localparam [3:0] TX_ACCEPT     = 4'd7;
     localparam [3:0] TX_FINISH     = 4'd8;
+    localparam [3:0] WAIT_INFER    = 4'd9;
 
     reg [3:0]   state;
     reg [2:0]   load_index;
@@ -92,6 +125,7 @@ module trainer_controller #(
     reg [7:0]   response_command;
     reg [7:0]   response_xor;
     reg [31:0]  idle_count;
+    reg [14:0]  loaded_words;      // which words of the 8-bit network have been written since the last TRAIN
     reg         trained;           // a training has finished since the last TRAIN
     reg         success;
     reg         error;
@@ -100,6 +134,8 @@ module trainer_controller #(
     assign core_seed       = arguments[15:0];
     assign core_epochs     = arguments[31:16];
     assign core_classify_x = arguments;
+    assign nn_wr_data      = arguments;
+    assign nn_inputs       = arguments;
     assign status = {error, success, (core_busy || (state != WAIT_HEADER_0 && state != WAIT_HEADER_1))};
 
     wire [6:0] last_index   = payload_length + 7'd3;                  // the checksum byte
@@ -111,7 +147,8 @@ module trainer_controller #(
             load_index <= 3'd0;  send_index <= 7'd0;  payload_length <= 7'd0;
             command <= 8'd0;  arguments <= 32'd0;  request_xor <= 8'd0;
             response_command <= 8'd0;  response_xor <= 8'd0;  idle_count <= 32'd0;
-            trained <= 1'b0;  success <= 1'b0;  error <= 1'b0;
+            trained <= 1'b0;  success <= 1'b0;  error <= 1'b0;  loaded_words <= 15'd0;
+            nn_wr_en <= 1'b0;  nn_wr_index <= 4'd0;  nn_start <= 1'b0;  nn_engine <= 2'd0;
             payload <= 672'd0;
             tx_start <= 1'b0;  tx_data <= 8'd0;
             core_start_train <= 1'b0;  core_start_classify <= 1'b0;
@@ -119,6 +156,8 @@ module trainer_controller #(
             tx_start <= 1'b0;
             core_start_train <= 1'b0;
             core_start_classify <= 1'b0;
+            nn_wr_en <= 1'b0;
+            nn_start <= 1'b0;
             if (core_train_finished) trained <= 1'b1;
 
             if (state == LOAD_BODY || state == CHECK_SUM) begin
@@ -173,7 +212,9 @@ module trainer_controller #(
                         if (rx_valid) begin
                             if (rx_data == request_xor &&
                                 (command == CMD_TRAIN || command == CMD_STATUS ||
-                                 command == CMD_CLASSIFY || command == CMD_DUMP))
+                                 command == CMD_CLASSIFY || command == CMD_DUMP ||
+                                 (command >= CMD_LOAD_FIRST && command <= CMD_LOAD_LAST) ||
+                                 (command >= CMD_INFER_0 && command <= CMD_INFER_2)))
                                 state <= EXECUTE;
                             else begin
                                 error <= 1'b1;
@@ -202,6 +243,7 @@ module trainer_controller #(
                                 end else begin
                                     core_start_train <= 1'b1;
                                     trained <= 1'b0;
+                                    loaded_words <= 15'd0;
                                     payload <= 672'd0;     // 00 = started
                                     payload_length <= 7'd1;
                                 end
@@ -218,11 +260,29 @@ module trainer_controller #(
                                     state <= WAIT_CLASSIFY;
                                 end
                             end
-                            default: begin   // CMD_DUMP
+                            CMD_INFER_0, CMD_INFER_0 + 8'd1, CMD_INFER_2: begin
+                                if (loaded_words != ALL_WORDS) begin
+                                    response_command <= CMD_NACK;
+                                    payload <= {656'd0, REASON_NOT_LOADED, command};
+                                    payload_length <= 7'd2;
+                                    state <= SEND_BYTE;
+                                end else begin
+                                    nn_start <= 1'b1;
+                                    nn_engine <= command[1:0];
+                                    state <= WAIT_INFER;
+                                end
+                            end
+                            default: begin   // CMD_DUMP or LOADW
                                 if (core_busy) begin
                                     response_command <= CMD_NACK;
                                     payload <= {656'd0, REASON_BUSY, command};
                                     payload_length <= 7'd2;
+                                end else if (command >= CMD_LOAD_FIRST) begin   // LOADW
+                                    nn_wr_en <= 1'b1;
+                                    nn_wr_index <= command[3:0];
+                                    loaded_words[command[3:0]] <= 1'b1;
+                                    payload <= 672'd0;     // 00 = stored
+                                    payload_length <= 7'd1;
                                 end else begin
                                     payload <= core_network;
                                     payload_length <= 7'd84;
@@ -236,6 +296,15 @@ module trainer_controller #(
                         if (core_classify_done) begin
                             payload <= {568'd0, 6'd0, core_class_decision, core_class_scores};
                             payload_length <= 7'd13;
+                            state <= SEND_BYTE;
+                        end
+                    end
+
+                    WAIT_INFER: begin
+                        if (nn_done) begin
+                            payload <= {384'd0, nn_cycles_l2, nn_cycles_l1, nn_cycles_total,
+                                        6'd0, nn_engine_used, 6'd0, nn_decision, nn_scores, nn_hidden_raw};
+                            payload_length <= 7'd36;
                             state <= SEND_BYTE;
                         end
                     end

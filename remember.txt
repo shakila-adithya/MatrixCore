@@ -2,3 +2,98 @@ mac unit - multiply and accumilate
 PE -processing elements
 UART - allows your PC to communicate with the Nexys A7 FPGA board.
 systolic - 
+
+add bias
+
+
+Mode 1 on your board, step by step
+Before you start
+
+Plug the Nexys A7 into the PC with its USB cable, and switch it on.
+Open a Vivado command window. On Windows, search the Start menu for "Vivado ... Tcl Shell", or run Vivado's settings64.bat in a normal terminal. Then cd into d:\MatrixCore.
+Step 1. Create the Vivado project (a few seconds)
+
+
+vivado -mode batch -source scripts/create_project.tcl -tclargs inference systolic
+If it says "Install Artix-7 device support first", add that in Vivado's installer.
+
+Step 2. Build the bitstream (about 5–15 minutes)
+
+
+vivado -mode batch -source scripts/build_bitstream.tcl -tclargs inference_systolic
+At the end it prints:
+
+Worst negative slack: ... ns. This must be 0 or a positive number. A negative number means timing failed, so don't trust the result. Send me the output.
+Bitstream: build/inference_systolic/inference_top.bit. That file is what goes on the board.
+Step 3. Program the board
+
+
+vivado -mode batch -source scripts/program_board.tcl -tclargs build/inference_systolic/inference_top.bit
+Then press the CPU RESET button on the board once.
+
+Step 4. Send the new flower
+
+
+python -m pip install -r software/requirements.txt
+python software/inference/run_inference.py --list-ports
+python software/inference/run_inference.py --new-sample --port COM5
+The second command lists serial ports. Use the COM number of the Nexys A7 in the third command, not necessarily COM5.
+The flower is 6.1, 2.8, 4.6, 1.4 cm.
+What a good result looks like
+
+
+CPU model:   ... scores [-1302, 2096, -844] -> versicolor
+FPGA result: ... scores [-1302, 2096, -844] -> versicolor
+PASS: FPGA result matches CPU model
+If it goes wrong
+
+Problem	What to try
+"No xc7a100t found"	Board off or the USB cable is not connected.
+Timeout, "Received 0/32 bytes"	Wrong COM port, or you forgot to press CPU RESET after programming.
+Worst negative slack is negative	Send me the output.
+FAIL: FPGA result differs	Send me the printed lines.
+The LEDs help too: LED[1] lights after a successful request, and LED[2] lights after a failed one.
+
+Tip: if you'd rather use the Vivado window, open build/inference_systolic/MatrixCore.xpr, click Generate Bitstream, then Open Hardware Manager → Program Device.
+
+I can't run any of this here, so you are the first to try it on real hardware. Send me whatever Vivado or the script prints if a step fails.
+
+but i want to use the front end for it too
+The front end already works with the board for Mode 1. You run the same page, and the server sends each flower to the FPGA.
+
+Steps
+Do steps 1 to 3 from before (create the project, build the bitstream, program the board and press CPU RESET). Then close any other program using the COM port, because only one program can use it at a time.
+
+Step 4. Start the page with the board connected
+
+
+python -m pip install -r software/requirements.txt
+python software/inference/run_inference.py --list-ports
+python software/inference/nn_server.py --port COM5
+Use your board's COM number. The server prints Demo at http://localhost:8000 (computing on FPGA COM5).
+
+Step 5. Open the page at http://localhost:8000.
+
+What you will see
+The badge next to the title changes to "computed on FPGA (full network) · matches". This is the proof the board is being used.
+Every time you move a slider or press a "Typical ..." button, the page sends the flower to the board. The board runs the whole network and sends back the hidden values, the scores and the species.
+The page checks the board's answer against its own calculation. If they differ, the badge says MISMATCH in red.
+Press Play to see the animation. The numbers shown come from the page's own calculation, and the badge says whether the board agreed.
+Important
+The Engine switch (Sequential, Parallel, Systolic) only changes the animation. The board runs the one engine you built into the bitstream. systolic is the default from the commands I gave you.
+If the badge says "computed in browser": the server isn't reaching the board. Check the COM port, that you pressed CPU RESET, and that no other program holds the port.
+If the badge says "computed on CPU": you started the server without --port.
+Limit
+I tested this page and server in simulation and with the Python model, but never with a real board. If the badge shows an error or MISMATCH, send me what the terminal prints.
+
+
+
+Mode 1: run python software/inference/nn_server.py and the page opens as "run the trained network", with the engine switch.
+Mode 2: run python software/training/training_server.py and the page opens as "train on the FPGA".
+
+Cycle counts expected on the board
+
+Engine	One 4×4 product	Per layer	Whole run
+Sequential	96	98	198
+Parallel	6	8	18
+Systolic	12	14	30

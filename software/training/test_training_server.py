@@ -23,6 +23,16 @@ class FakeChip:
     def __init__(self, split):
         self.split, self.net, self.polls_left, self.epochs, self.trained = split, None, 0, 0, False
         self.log = []
+        self.words = {}
+
+    def _model8(self):
+        w = [self.words[i] for i in range(host.WORD_COUNT)]
+        m = srv.nc.load_model()
+        m['layer1'] = {'weights': [list(struct.unpack('<4b', r)) for r in w[0:4]],
+                       'bias': [struct.unpack('<i', b)[0] for b in w[4:8]], 'shift': struct.unpack('<I', w[8])[0]}
+        m['layer2'] = {'weights': [list(struct.unpack('<4b', r)) for r in w[9:12]],
+                       'bias': [struct.unpack('<i', b)[0] for b in w[12:15]]}
+        return m
 
     def call(self, packet):
         cmd = packet[2]
@@ -45,6 +55,16 @@ class FakeChip:
             return cmd, struct.pack('<BHBB', int(working) | (int(self.trained) << 1), epoch, tr, te)
         if self.polls_left > 0:
             raise RuntimeError(f'Command {cmd:02X} refused: the chip is busy')
+        if host.CMD_LOAD_FIRST <= cmd < host.CMD_LOAD_FIRST + host.WORD_COUNT:
+            self.words[cmd - host.CMD_LOAD_FIRST] = bytes(args)
+            return cmd, bytes(1)
+        if host.CMD_INFER_FIRST <= cmd <= host.CMD_INFER_FIRST + 2:
+            if len(self.words) < host.WORD_COUNT:
+                raise RuntimeError(f'Command {cmd:02X} refused: the 8-bit network is not loaded')
+            engine = cmd - host.CMD_INFER_FIRST
+            r = srv.nc.reference(list(struct.unpack('<4b', args)), self._model8())
+            total, l1, l2 = srv.nc.ENGINE_CYCLES[engine]
+            return cmd, struct.pack('<4i3iBBHHH', *r['hidden'], *r['scores'], r['decision'], engine, total, l1, l2)
         if cmd == host.CMD_DUMP:
             n = self.net
             return cmd, struct.pack('<16h4i12h3i', *[w for r in n['w1'] for w in r], *n['b1'],
@@ -186,6 +206,34 @@ class BoardBackend(unittest.TestCase):
         got = self.service.classify([9, -18, 15, 8])
         self.assertEqual(got['backend'], 'fpga')
         self.assertEqual(got['decision'], 1)
+
+    def test_trained_network_is_written_to_the_matrix_engines_and_run_on_each(self):
+        self.service.start(0xACE1, 100)
+        wait_for(self.service, 'done')
+        self.assertEqual(sum(host.CMD_LOAD_FIRST <= c < host.CMD_LOAD_FIRST + 15 for c in self.chip.log), 15)
+        self.assertEqual(self.chip.log.index(host.CMD_DUMP) < self.chip.log.index(host.CMD_LOAD_FIRST), True)
+        for engine in (0, 1, 2):
+            got = self.service.forward([9, -18, 15, 8], engine)
+            self.assertEqual(got['engine'], engine)
+            self.assertEqual((got['cycles'], got['cycles_l1'], got['cycles_l2']), srv.nc.ENGINE_CYCLES[engine])
+        self.assertEqual(got['decision'], 1)
+        with self.assertRaisesRegex(ValueError, 'engine must be'):
+            self.service.forward([9, -18, 15, 8], 3)
+
+    def test_a_bitstream_without_the_engines_still_works(self):
+        real_call = self.chip.call
+
+        def old(packet):
+            if host.CMD_LOAD_FIRST <= packet[2] < host.CMD_INFER_FIRST + 3:
+                raise TimeoutError('no answer')
+            return real_call(packet)
+        self.chip.call = old
+        self.service.start(0xACE1, 100)
+        wait_for(self.service, 'done')
+        got = self.service.forward([9, -18, 15, 8], 2)
+        self.assertNotIn('cycles', got)
+        self.assertIn('engines_note', got)
+        self.assertEqual(got['chip_decision'], 1)
 
     def test_a_chip_that_disagrees_is_reported(self):
         real_call = self.chip.call

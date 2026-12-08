@@ -32,6 +32,16 @@
     $("engineBox").hidden = v !== "A";
     $("stats").hidden = v !== "A";
     intro.textContent = v === "A" ? introA : introB;
+    $("tabTrain").classList.toggle("sel", v === "B");
+    $("tabClassify").classList.toggle("sel", v === "A");
+  }
+  // The two steps of Mode B: train, then classify with what was learned. Classify unlocks
+  // once the trained network is ready, and the user can switch freely in both directions.
+  function unlockClassify(on) {
+    const b = $("tabClassify");
+    b.disabled = !on;
+    b.title = on ? "Watch the chip classify a flower with the trained weights" : "Train the network first";
+    b.classList.toggle("ready", on);
   }
 
   // ---- diagram ------------------------------------------------------------------------
@@ -131,13 +141,23 @@
   }
 
   // ---- panel helpers ------------------------------------------------------------------
-  const say = t => { $("sayB").textContent = t; };
+  const say = t => { const e = $("sayB"); e.classList.remove("scores"); e.textContent = t; };
+  // Result of one classification: a bar per species, the winner highlighted.
+  function sayScores(vals, win) {
+    const e = $("sayB");
+    e.classList.add("scores");
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(1, hi - lo);
+    e.innerHTML = `<span class="lead">Score for each species</span>` +
+      vals.map((v, j) => `<span class="score${j === win ? " win" : ""}"><b>${CLASSES[j]}</b>` +
+        `<i><u style="width:${(8 + 92 * (v - lo) / span).toFixed(1)}%"></u></i><em>${minus(v)}</em></span>`).join("") +
+      `<span class="verdict">Highest score wins: <b>${CLASSES[win]}</b></span>`;
+  }
   const title = t => { $("titleB").textContent = t; };
   const note = (t, bad = false) => { $("noteB").textContent = t; $("noteB").className = "note" + (bad ? " bad" : ""); };
   function markStep(active) {
     [...$("stepsB").children].forEach((li, i) => { li.className = i < active ? "done" : i === active ? "active" : ""; });
   }
-  const pct = (a, b) => `${a} / ${b}  (${(100 * a / b).toFixed(1)}%)`;
+  const pct = (a, b) => `${(100 * a / b).toFixed(1)}%<small>${a} of ${b}</small>`;
 
   // ---- flower sliders -----------------------------------------------------------------
   let raw = M.examples[1].features.slice();
@@ -201,7 +221,8 @@
     try {
       const m = await api("/trained_model");
       animModel = Object.assign({}, NN_MODEL, m);
-      switchTimer = setTimeout(showClassify, 3500);   // leave the results on screen a moment
+      $("classifyCta").hidden = false;   // the user decides when to leave the results
+      unlockClassify(true);
     } catch (e) {
       note(`Could not prepare the systolic view: ${e.message}`, true);
     }
@@ -209,18 +230,19 @@
   function showClassify() {
     if (!animModel) return;
     clearTimeout(switchTimer);
+    $("classifyCta").hidden = true;
     showView("A");
-    $("engineBox").hidden = true;      // the trained network is shown on the systolic engine only
-    $("backTrain").hidden = false;
-    intro.textContent = "The FPGA trained this network from random weights. Change the flower and the systolic engine " +
-      "runs it step by step. The badge shows the chip's own answer.";
-    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: true });
+    $("engineBox").hidden = false;     // the board runs the trained network on any of the three engines
+    intro.textContent = "The FPGA trained this network from random weights. Pick a matrix engine and change the flower, then press Play and the engine " +
+      "runs the network step by step. The badge shows where it ran.";
+    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: false });
   }
   function showTraining() {
     showView("B");
-    $("backTrain").hidden = true;
   }
-  $("backTrain").onclick = e => { e.preventDefault(); showTraining(); };
+  $("classifyBtn").onclick = showClassify;
+  $("tabTrain").onclick = showTraining;
+  $("tabClassify").onclick = showClassify;
 
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));
@@ -234,7 +256,7 @@
     showInputs();
     resetNodes();
     clearTimeout(classifyTimer);
-    if (trained) classifyTimer = setTimeout(classify, 150);
+    classifyId++;                               // drop any answer still on its way
     if (trained && animModel) showClassify();   // moving a slider after training opens the systolic view
   }
 
@@ -391,8 +413,8 @@
       const h = hist[e];
       $("epochText").textContent = `Epoch ${e} of ${E}`;
       $("bar").style.width = `${100 * e / E}%`;
-      $("trainHits").textContent = pct(h.train_hits, st.train_total);
-      $("testHits").textContent = pct(h.test_hits, st.test_total);
+      $("trainHits").innerHTML = pct(h.train_hits, st.train_total);
+      $("testHits").innerHTML = pct(h.test_hits, st.test_total);
     };
 
     const reveal = () => {
@@ -468,7 +490,7 @@
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
     trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId; ++playId; skipNow = null;
-    clearTimeout(switchTimer); animModel = null;
+    clearTimeout(switchTimer); animModel = null; $("classifyCta").hidden = true; unlockClassify(false);
     resetNodes(); drawBlank();
     $("chartBox").hidden = true; $("sayB").hidden = false; $("testStrip").hidden = true; $("skipBtn").hidden = true;
     $("trainHits").textContent = "–"; $("testHits").textContent = "–";
@@ -506,6 +528,7 @@
       info = r.ok ? await r.json() : null;
     } catch (e) { info = null; }
     const training = info && info.mode === "training";
+    $("viewTabs").hidden = !training;
     showView(training ? "B" : "A");
     $("badgeB").textContent = backendName();
     trainBtn.textContent = trainLabel();

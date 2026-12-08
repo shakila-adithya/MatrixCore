@@ -69,6 +69,7 @@ module inference_top #(
     nn_inference_core #(.ENGINE(ENGINE)) network (
         .clk(clk), .reset(reset),
         .start(core_start), .inputs(core_inputs), .engine_select(core_engine),
+        .wr_en(1'b0), .wr_index(4'd0), .wr_data(32'd0),   // fixed weights: nothing to write
         .engine_used(core_engine_used),
         .cycles_total(core_cycles_total), .cycles_l1(core_cycles_l1), .cycles_l2(core_cycles_l2),
         .busy(core_busy), .done(core_done),

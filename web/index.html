@@ -13,7 +13,10 @@
       <h1>MatrixCore Neural Network</h1>
       <span id="badge" class="badge">computed in browser</span>
       <span id="badgeB" class="badge" hidden>Python model of the chip</span>
-      <a id="backTrain" class="backlink" href="#" hidden>← Training results</a>
+      <nav id="viewTabs" class="viewTabs" aria-label="Training or classifying" hidden>
+        <button id="tabTrain" class="sel" type="button"><b>1</b> Train</button>
+        <button id="tabClassify" type="button" disabled title="Train the network first"><b>2</b> Classify a flower</button>
+      </nav>
       <div class="engine" id="engineBox" role="group" aria-label="Matrix engine">
         <span class="engineLabel">Engine</span>
         <div class="seg" id="engineSeg">
@@ -116,8 +119,14 @@
             <div class="progress" aria-hidden="true"><div id="bar"></div></div>
             <span id="epochText" class="epochText">Epoch 0 of 100</span>
           </div>
-          <div class="stat"><span>Training flowers right</span><b id="trainHits">–</b></div>
-          <div class="stat"><span>Test flowers right <em>(never trained on)</em></span><b id="testHits">–</b></div>
+          <div class="tiles">
+            <div class="stat"><span>Training flowers right</span><b id="trainHits">–</b></div>
+            <div class="stat"><span>Test flowers right <em>(never seen)</em></span><b id="testHits">–</b></div>
+          </div>
+        </div>
+        <div id="classifyCta" class="cta" hidden>
+          <div class="ctaText"><b>Training complete</b><span>Watch the chip classify a flower with what it learned.</span></div>
+          <button id="classifyBtn" class="ctaBtn">Classify a flower <span aria-hidden="true">→</span></button>
         </div>
         <p id="noteB" class="note"></p>
       </aside>

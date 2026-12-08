@@ -7,7 +7,8 @@
 //
 // The 150 iris flowers are built into the design (train_data_rom). The PC tells the chip to
 // train (TRAIN, with a random seed and a number of epochs), watches the progress (STATUS),
-// reads the learned weights back (DUMP) and asks it about a flower (CLASSIFY).
+// reads the learned weights back (DUMP) and asks it about a flower (CLASSIFY). It can also load
+// the 8-bit version of the learned network (LOADW) and run it on the matrix engines (INFER).
 // See trainer_controller.v for the packet format.
 //
 // LED[0] working, LED[1] last request succeeded, LED[2] last request failed.
@@ -82,6 +83,26 @@ module training_top #(
         .w1_flat(w1_flat), .b1_flat(b1_flat), .w2_flat(w2_flat), .b2_flat(b2_flat)
     );
 
+    // The 8-bit version of the learned network, run on the matrix engines (as in Mode A).
+    // Its weights are written by the PC after training (LOADW), so nothing is reloaded.
+    wire         nn_wr_en, nn_start, nn_done;
+    wire [3:0]   nn_wr_index;
+    wire [31:0]  nn_wr_data, nn_inputs;
+    wire [1:0]   nn_engine, nn_engine_used, nn_decision;
+    wire [15:0]  nn_cycles_total, nn_cycles_l1, nn_cycles_l2;
+    wire [127:0] nn_hidden_raw;
+    wire [95:0]  nn_scores;
+
+    nn_inference_core #(.ENGINE(3), .WRITABLE_WEIGHTS(1)) matrix_network (
+        .clk(clk), .reset(reset),
+        .start(nn_start), .inputs(nn_inputs), .engine_select(nn_engine),
+        .wr_en(nn_wr_en), .wr_index(nn_wr_index), .wr_data(nn_wr_data),
+        .engine_used(nn_engine_used),
+        .cycles_total(nn_cycles_total), .cycles_l1(nn_cycles_l1), .cycles_l2(nn_cycles_l2),
+        .busy(), .done(nn_done),
+        .hidden_raw(nn_hidden_raw), .scores(nn_scores), .decision(nn_decision)
+    );
+
     trainer_controller #(.CLK_HZ(CLK_HZ)) controller (
         .clk(clk), .reset(reset),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
@@ -93,6 +114,11 @@ module training_top #(
         .core_classify_done(classify_done), .core_class_scores(class_scores),
         .core_class_decision(class_decision),
         .core_network({b2_flat, w2_flat, b1_flat, w1_flat}),
+        .nn_wr_en(nn_wr_en), .nn_wr_index(nn_wr_index), .nn_wr_data(nn_wr_data),
+        .nn_start(nn_start), .nn_engine(nn_engine), .nn_inputs(nn_inputs),
+        .nn_done(nn_done), .nn_hidden_raw(nn_hidden_raw), .nn_scores(nn_scores),
+        .nn_decision(nn_decision), .nn_engine_used(nn_engine_used),
+        .nn_cycles_total(nn_cycles_total), .nn_cycles_l1(nn_cycles_l1), .nn_cycles_l2(nn_cycles_l2),
         .status(LED)
     );
 

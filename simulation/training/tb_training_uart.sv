@@ -212,6 +212,100 @@ module tb_training_uart;
         end
     endtask
 
+    // ---- The 8-bit network on the matrix engines (LOADW / INFER) -------
+    // Reference: the same core with the fixed Mode A weights, driven directly. Loading those same
+    // weights through the UART must make the chip answer identically, cycle counts included.
+    wire [127:0] rom_w1, rom_b1, rom_w2;
+    wire [95:0]  rom_b2;
+    wire [4:0]   rom_sh;
+    nn_weights_rom rom (.layer1_weights(rom_w1), .layer1_bias(rom_b1), .layer1_shift(rom_sh),
+                        .layer2_weights(rom_w2), .layer2_bias(rom_b2));
+
+    reg         ref_start = 1'b0;
+    reg  [31:0] ref_inputs = 32'd0;
+    reg  [1:0]  ref_engine = 2'd0;
+    wire        ref_done;
+    wire [1:0]  ref_used, ref_decision;
+    wire [15:0] ref_total, ref_l1, ref_l2;
+    wire [127:0] ref_hidden;
+    wire [95:0]  ref_scores;
+    nn_inference_core #(.ENGINE(3)) reference_core (
+        .clk(clk), .reset(!resetn), .start(ref_start), .inputs(ref_inputs), .engine_select(ref_engine),
+        .wr_en(1'b0), .wr_index(4'd0), .wr_data(32'd0),
+        .engine_used(ref_used), .cycles_total(ref_total), .cycles_l1(ref_l1), .cycles_l2(ref_l2),
+        .busy(), .done(ref_done), .hidden_raw(ref_hidden), .scores(ref_scores), .decision(ref_decision)
+    );
+
+    function automatic [31:0] param_word(input integer index);
+        case (index)
+            0, 1, 2, 3:     param_word = rom_w1[32*index +: 32];
+            4, 5, 6, 7:     param_word = rom_b1[32*(index-4) +: 32];
+            8:              param_word = {27'd0, rom_sh};
+            9, 10, 11:      param_word = rom_w2[32*(index-9) +: 32];
+            default:        param_word = rom_b2[32*(index-12) +: 32];
+        endcase
+    endfunction
+
+    task automatic load_word(input integer index);
+        begin
+            send_request(8'h10 + index[7:0], param_word(index), 1'b0);
+            get_response(8'h10 + index[7:0], 1);
+            if (observed[3] !== 8'h00) $fatal(1, "LOADW %0d not acknowledged", index);
+            done_with_response();
+        end
+    endtask
+
+    reg [127:0] got_hidden;
+    reg [95:0]  got_scores;
+    integer     k;
+    task automatic infer_and_check(input [31:0] x, input [1:0] engine);
+        reg [7:0] cmd;
+        begin
+            ref_inputs = x; ref_engine = engine;
+            @(negedge clk); ref_start = 1'b1;
+            @(negedge clk); ref_start = 1'b0;
+            wait (ref_done);
+            cmd = 8'h20 + {6'd0, engine};
+            send_request(cmd, x, 1'b0);
+            get_response(cmd, 36);
+            got_hidden = 128'd0; got_scores = 96'd0;
+            for (k = 0; k < 16; k = k + 1) got_hidden[8*k +: 8] = observed[3 + k];
+            for (k = 0; k < 12; k = k + 1) got_scores[8*k +: 8] = observed[19 + k];
+            if (got_hidden !== ref_hidden) $fatal(1, "INFER hidden values differ for x=%h engine %0d", x, engine);
+            if (got_scores !== ref_scores) $fatal(1, "INFER scores differ for x=%h engine %0d", x, engine);
+            if (observed[31] !== {6'd0, ref_decision}) $fatal(1, "INFER species differs for x=%h", x);
+            if (observed[32] !== {6'd0, ref_used} || ref_used !== engine) $fatal(1, "INFER engine byte wrong");
+            if ({observed[34], observed[33]} !== ref_total || {observed[36], observed[35]} !== ref_l1 ||
+                {observed[38], observed[37]} !== ref_l2)
+                $fatal(1, "INFER cycle counts differ (engine %0d): chip %0d/%0d/%0d, reference %0d/%0d/%0d", engine,
+                       {observed[34], observed[33]}, {observed[36], observed[35]}, {observed[38], observed[37]},
+                       ref_total, ref_l1, ref_l2);
+            checks = checks + 1;
+            done_with_response();
+        end
+    endtask
+
+    integer w, e;
+    task automatic matrix_engine_tests;
+        begin
+            // nothing loaded yet
+            send_request(8'h22, 32'h01020304, 1'b0);
+            expect_nack(8'h22, 8'h03);
+            // 14 of 15 words are not enough
+            for (w = 0; w < 14; w = w + 1) load_word(w);
+            send_request(8'h20, 32'h01020304, 1'b0);
+            expect_nack(8'h20, 8'h03);
+            load_word(14);
+            // all three engines, several flowers
+            for (e = 0; e < 3; e = e + 1) begin
+                infer_and_check(32'h0A_F6_12_F0, e[1:0]);
+                infer_and_check(32'h00_00_00_00, e[1:0]);
+                infer_and_check(32'h46_2D_E0_21, e[1:0]);
+                infer_and_check(classify_input(0), e[1:0]);
+            end
+        end
+    endtask
+
     integer i;
     initial begin
         repeat (5) @(negedge clk);
@@ -254,9 +348,16 @@ module tb_training_uart;
         // 5. the made-up demo flower: the chip says what the Python model says
         $display("demo flower (6.1 2.8 4.6 1.4 cm): the trained chip says species %0d (checked above)", classify_class(NEW_SAMPLE_CLASSIFY_INDEX));
 
+        // 5b. the 8-bit network on the matrix engines, loaded over the UART
+        matrix_engine_tests();
+
         // 6. another random start learns a different network, also exactly as the model says
         train_and_wait(SEED_B, 1);
         check_dump(1);
+
+        // 7. a new TRAIN forgot the loaded words
+        send_request(8'h22, 32'h01020304, 1'b0);
+        expect_nack(8'h22, 8'h03);
 
         $display("ALL TRAINING UART TESTS PASSED: %0d exact checks", checks);
         $finish;

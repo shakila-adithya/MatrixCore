@@ -312,3 +312,90 @@ header p { margin-bottom: 8px; }
 .dot.wrong { background: var(--c); border-color: var(--neg); border-width: 3px; transform: scale(1.3); }
 .stripCount { font-family: var(--mono); font-size: 15px; white-space: nowrap; min-width: 9ch; text-align: right; }
 
+
+/* ---- never let the text overlap the equation: blocks keep their natural height,
+   the panel scrolls as a last resort instead of squashing them ---- */
+aside > * { flex-shrink: 0; }
+aside { overflow-y: auto; }
+.equation { margin-top: auto; padding-top: 8px; }
+
+/* ================= side panel polish ================= */
+aside { background: linear-gradient(180deg, #fdfbf7 0%, var(--card) 100%); }
+
+/* steps as a tidy 2x2 of soft pills */
+.steps { grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.steps li {
+  padding: 7px 12px 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(31, 35, 40, 0.035);
+  font-size: 13px;
+}
+.steps li.active { background: var(--ink); color: var(--paper); border-color: var(--ink); box-shadow: 0 2px 8px rgba(31,35,40,.18); }
+.steps li.active::before { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+.steps li.done { background: rgba(31, 111, 107, 0.08); }
+
+h2 { font-size: 20px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+h2::before { content: ""; width: 4px; height: 20px; border-radius: 2px; background: var(--pos); }
+
+/* score bars on the result stage */
+.say.scores { font-family: var(--sans); font-size: 14px; line-height: 1.4; white-space: normal; display: grid; gap: 7px; }
+.say.scores .lead { color: var(--muted); font-size: 13px; }
+.score { display: grid; grid-template-columns: 84px 1fr 62px; align-items: center; gap: 10px; }
+.score b { font-weight: 500; color: var(--muted); }
+.score i { height: 9px; border-radius: 5px; background: rgba(31,35,40,.07); overflow: hidden; display: block; }
+.score u { display: block; height: 100%; border-radius: 5px; background: #b9b3a4; text-decoration: none; transition: width .5s ease; }
+.score em { font: normal 13.5px var(--mono); text-align: right; color: var(--muted); }
+.score.win b { color: var(--ink); font-weight: 700; }
+.score.win u { background: linear-gradient(90deg, #2b8a85, var(--pos)); }
+.score.win em { color: var(--pos); font-weight: 700; }
+.verdict { margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: rgba(31,111,107,.09); color: var(--ink); }
+.verdict b { color: var(--pos); text-transform: capitalize; }
+.verdict small { color: var(--muted); font-size: 12px; }
+
+/* the equation sits in its own inset panel */
+.equation {
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff9;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cap { font-size: 10.5px; letter-spacing: .12em; }
+.grid.w, .grid.v { padding: 0 6px; border-left: 2px solid #c9c3b3; border-right: 2px solid #c9c3b3; border-radius: 6px; }
+.grid div { border-radius: 6px; }
+.grid .on { background: rgba(31,111,107,.13); box-shadow: inset 0 0 0 1px rgba(31,111,107,.35); font-weight: 700; }
+.op { font-size: 20px; }
+
+.note { padding-left: 12px; border-left: 3px solid var(--line); font-size: 13px; line-height: 1.5; }
+
+/* ---- training panel: accuracy tiles ---- */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tiles .stat { flex-direction: column; align-items: flex-start; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff9; font-size: 12.5px; }
+.tiles .stat b { display: flex; flex-direction: column; font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
+.tiles .stat b small { font-size: 12px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-top: 2px; }
+.tiles .stat:last-child b { color: var(--pos); }
+.progress { height: 10px; }
+.progress #bar { border-radius: 5px; }
+
+/* ---- call to action after training ---- */
+.cta { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid rgba(31,111,107,.35); border-radius: 12px; background: linear-gradient(135deg, rgba(31,111,107,.12), rgba(31,111,107,.04)); animation: ctaIn .45s ease both; }
+.cta[hidden] { display: none; }
+.ctaText { display: grid; gap: 2px; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.ctaText b { font-size: 14px; color: var(--ink); }
+.ctaBtn { white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; background: var(--pos); border-color: var(--pos); color: #fff; box-shadow: 0 3px 10px rgba(31,111,107,.3); transition: transform .15s, box-shadow .15s; }
+.ctaBtn span { transition: transform .15s; }
+.ctaBtn:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(31,111,107,.38); }
+.ctaBtn:hover span { transform: translateX(3px); }
+@keyframes ctaIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---- Train / Classify switch ---- */
+.viewTabs { display: inline-flex; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 999px; background: rgba(31,35,40,.045); align-self: center; }
+.viewTabs[hidden] { display: none; }
+.viewTabs button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: none; transition: background .2s, color .2s; }
+.viewTabs button b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 11px; }
+.viewTabs button:hover:not(:disabled):not(.sel) { color: var(--ink); background: rgba(31,35,40,.06); }
+.viewTabs button.sel { background: var(--ink); color: var(--paper); box-shadow: 0 2px 8px rgba(31,35,40,.2); }
+.viewTabs button:disabled { opacity: .45; cursor: not-allowed; }
+.viewTabs button.ready:not(.sel) b { border-color: var(--pos); color: var(--pos); }

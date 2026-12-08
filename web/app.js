@@ -118,7 +118,18 @@
 
   // ---- Side panel --------------------------------------------------------
   const $ = id => document.getElementById(id);
-  const say = t => { $("say").textContent = t; };
+  const say = t => { const e = $("say"); e.classList.remove("scores"); e.textContent = t; };
+  // The final stage: one bar per species, the winner highlighted.
+  function sayScores(vals, win, chip) {
+    const e = $("say");
+    e.classList.add("scores");
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(1, hi - lo);
+    e.innerHTML = `<span class="lead">Add each bias to get the scores</span>` +
+      vals.map((v, j) => `<span class="score${j === win ? " win" : ""}"><b>${CLASSES[j]}</b>` +
+        `<i><u style="width:${(8 + 92 * (v - lo) / span).toFixed(1)}%"></u></i><em>${minus(v)}</em></span>`).join("") +
+      `<span class="verdict">Highest score wins: <b>${CLASSES[win]}</b>` +
+      (chip === null ? "" : ` <small>· the chip's own answer: ${CLASSES[chip]}</small>`) + `</span>`;
+  }
   const title = t => { $("layerTitle").textContent = t; };
   const note = t => { $("note").textContent = t; };
 
@@ -325,10 +336,9 @@
     async id => {
       markStep(3);
       title("Result: the species");
-      say(`Add each bias to get the scores:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.` +
-          (chipAnswer === null ? "" : `\nThe chip's own answer: ${CLASSES[chipAnswer]}.`));
-      note(`Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
-      drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], names: NAMES2S });
+      sayScores(scores, decision, chipAnswer);
+      note(`Biases: ${B2.map(minus).join(", ")}. Change the measurements below, then press Play to run it again.`);
+      drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], row: decision, names: NAMES2S });
       await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
       nodes[2][decision].ring.setAttribute("opacity", 1);
       outTags[decision].classList.add("win");
@@ -411,10 +421,9 @@
         // The animation runs the 8-bit weights; the chip answered with its 16-bit ones.
         chipAnswer = d.chip_decision;
         const agree = d.chip_decision === d.decision;
-        const who = d.backend === "fpga" ? "FPGA" : "Python model of the chip";
-        badge.textContent = agree
-          ? `${who} says ${CLASSES[d.chip_decision]} · animation agrees`
-          : `${who} says ${CLASSES[d.chip_decision]} · 8-bit animation says ${CLASSES[d.decision]}`;
+        badge.textContent = d.backend === "fpga" ? "Running on the FPGA board" : "Running on the CPU";
+        badge.title = agree ? "The chip's answer agrees with the animation."
+          : `The chip says ${CLASSES[d.chip_decision]}, the 8-bit animation says ${CLASSES[d.decision]}.`;
         badge.className = "badge " + (agree && same ? "ok" : "bad");
       }
       if (d.cycles !== undefined) {
@@ -442,7 +451,7 @@
   setEngine(engineMode);
 
   // ---- Measurement sliders and typical-flower buttons --------------------
-  let rerun;
+  let rerun;   // timer for the autoplay after training only
   const sliders = [];
   const valueLabels = [];
 
@@ -450,8 +459,6 @@
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
     checkBackend();
-    clearTimeout(rerun);
-    rerun = setTimeout(() => runStages(true), 350);
   }
 
   $("inputs").replaceChildren();

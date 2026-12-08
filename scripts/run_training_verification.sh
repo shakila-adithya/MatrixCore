@@ -16,7 +16,7 @@ run_test tb_trainer_core \
     "ALL TRAINER CORE TESTS PASSED: 19 exact checks"
 
 run_test tb_training_uart \
-    "ALL TRAINING UART TESTS PASSED: 330 exact checks"
+    "ALL TRAINING UART TESTS PASSED: 372 exact checks"
 
 echo "Running Python tests"
 python3 training/fpga_trainer_model/test_fixed_point_trainer.py 2>&1 | tee "$LOG/python_fixed_point_trainer.log"
