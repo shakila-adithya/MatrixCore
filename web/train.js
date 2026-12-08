@@ -353,6 +353,14 @@
   // training epoch by epoch (history comes from the Python model of the chip) at a pace
   // that can be followed. The final weights are the chip's own when a board is connected.
   function play(st, instant) {
+    if (!Array.isArray(st.history) || !Array.isArray(st.test_results)) {
+      trainBtn.disabled = false; trainBtn.textContent = trainLabel();
+      $("bar").parentNode.classList.remove("working");
+      title("Old server");
+      say("Training finished, but this server is an\nolder version and sent no replay data.");
+      note("Stop training_server.py (Ctrl+C) and start it again, then press Train. The page and the server must be from the same version.", true);
+      return;
+    }
     const id = ++playId;
     const hist = st.history, E = hist.length - 1;
     const results = st.test_results;
