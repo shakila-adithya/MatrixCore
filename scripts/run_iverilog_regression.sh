@@ -45,8 +45,11 @@ echo "PASS: Python reference and ReLU"
 # Mode A: pretrained network
 bash scripts/run_inference_verification.sh
 
+# Mode B: the chip that trains itself
+bash scripts/run_training_verification.sh
+
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "Matrix and UART suites: 5/5, inference suites: 5/5"
+echo "Matrix and UART suites: 5/5, inference suites: 5/5, training suites: 2/2"
 echo "Logs: $LOG"
 echo "========================================"

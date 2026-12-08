@@ -58,7 +58,7 @@ LEDs: `LED[0]` busy, `LED[1]` last request succeeded, `LED[2]` last request fail
 
 The project has two modes, each with its own top module, RTL folder, host script and tests. Shared blocks live in `rtl/shared/`.
 
-| Location | Mode A: run the trained network | Mode B: train on the FPGA (planned, not built yet) |
+| Location | Mode A: run the trained network | Mode B: train on the FPGA |
 | --- | --- | --- |
 | Top module | `rtl/inference/inference_top.v` | `rtl/training/training_top.v` |
 | RTL | [rtl/inference/](rtl/inference/): `nn_inference_core`, `nn_packet_controller`, `bias_shift`, `relu_clamp`, generated `nn_weights_rom` | [rtl/training/](rtl/training/) |
@@ -80,7 +80,7 @@ The project has two modes, each with its own top module, RTL folder, host script
 
 ```bash
 python training/pc_trainer/train.py                           # retrain, prints accuracy and writes the model
-python scripts/generate_nn_artifacts.py            # regenerate the Verilog ROM, web/model.js and the test vectors
+python scripts/generate_nn_artifacts.py            # regenerate the Verilog ROMs, web/model.js and the test vectors
 ```
 
 The generator writes `rtl/inference/nn_weights_rom.v`, `web/model.js` and `simulation/inference/nn_vectors_pkg.sv`. The test run fails (`--check`) if any of them is out of date, so the Python model, the hardware and the web page cannot drift apart.
@@ -117,6 +117,40 @@ LEDs: `LED[0]` busy, `LED[1]` last request succeeded, `LED[2]` last request fail
 
 The demo page has an **Engine** switch (Sequential, Parallel, Systolic) that changes how the multiplication is animated and shows that engine's cycle count per layer: 96, 6 and 12. It is a visual explanation only, and it does not change what the board runs. When the server runs with `--port COM5`, a badge next to the title shows "computed on FPGA (full network)" and whether the numbers match the browser's own calculation.
 
+## Mode B: the FPGA trains the network itself
+
+Here nothing is pre-trained. The chip starts from **random weights** and learns the iris task from the 120 training flowers built into the design, then scores itself on the 30 test flowers it never trained on. Top module: `rtl/training/training_top.v`.
+
+**What happens on the chip** (`trainer_core.v`, one flower at a time, about 100 clock cycles each):
+1. forward pass: the network's guess; 2. error against a one-hot target; 3. backward pass: how much each weight contributed; 4. update every weight a little (learning rate 2^-7). After 100 passes over the flowers it runs all 150 flowers without learning and counts the right answers.
+
+Weights are 16-bit with 8 fraction bits, so tiny updates are not lost. Random starting weights come from a 16-bit LFSR whose seed you choose. This block has its own multiplier; it does not use the three matrix engines, which are 8-bit only.
+
+`training/fpga_trainer_model/fixed_point_trainer.py` is the same algorithm in Python integers, and the testbenches check the chip against it **bit for bit**. Settings (learning rate, epochs) were picked by training accuracy over 16 random seeds, not by the test flowers.
+
+**Measured (Python model, same arithmetic as the chip):** test accuracy over 8 random starts: **96.7% to 100%, mean 97.9%** (29 or 30 of 30 right). Seed `0xACE1` (the default): 117/120 training and 29/30 test. With only 30 test flowers one flower is 3.3 points.
+
+**Without the board (simulation)**, the whole story through the UART pins: train, poll progress, read the weights back, classify flowers including the made-up one:
+
+```bash
+bash scripts/run_training_verification.sh
+python software/training/train_on_fpga.py                  # the Python model of the chip
+```
+
+**On the Nexys A7-100T** (same pins and constraints as Mode A):
+
+```bash
+vivado -mode batch -source scripts/create_project.tcl -tclargs training
+vivado -mode batch -source scripts/build_bitstream.tcl -tclargs training
+vivado -mode batch -source scripts/program_board.tcl -tclargs build/training/training_top.bit
+# press CPU RESET, then:
+python software/training/train_on_fpga.py --port COM5
+```
+
+The script starts training, prints the epoch counter, shows how many flowers the chip got right (training and test), reads the learned weights back, classifies the made-up flower 6.1, 2.8, 4.6, 1.4 cm, and ends with `PASS: the chip trained itself and matches the Python model exactly`. It takes about a second. Use `--seed` to start from different random weights (the result then differs, and is compared with the model for that seed).
+
+UART protocol (9-byte request `A5 7C | cmd | 4 bytes | xor`, answer `7C A5 | cmd | payload | xor`): `01` TRAIN (seed, epochs), `02` STATUS (working, epoch, train hits, test hits), `03` CLASSIFY (4 int8 measurements, answer: 3 sums and the species), `04` DUMP (the 84 bytes of learned weights), `FF` refusal (busy or not trained yet). Details are in the header of `rtl/training/trainer_controller.v`.
+
 ## Test
 
 From Bash with Icarus Verilog and Python 3 installed:
@@ -124,6 +158,7 @@ From Bash with Icarus Verilog and Python 3 installed:
 ```bash
 bash scripts/run_iverilog_regression.sh    # everything
 bash scripts/run_inference_verification.sh # only Mode A (pretrained network)
+bash scripts/run_training_verification.sh  # only Mode B (training on the chip)
 ```
 
 | Suite | What it checks |
@@ -135,13 +170,16 @@ bash scripts/run_inference_verification.sh # only Mode A (pretrained network)
 | `tb_new_sample_demo` | A new flower through the real pins at 100 MHz and 115200 baud, answer checked against the Python model |
 | `tb_nn_inference_core` | The whole network against the Python integer model, for all three engines: all 150 flowers, extreme values and 300 random inputs, and inputs where two scores tie, hidden values, scores and species compared exactly |
 | `tb_inference_uart` | The board top through its UART pins: valid requests, bad checksum, junk before the header, timeout, reset mid-answer, back-to-back requests |
+| `tb_trainer_core` | The on-chip trainer against the Python integer model, bit for bit: weights after epochs 1, 2, 5 and 100, final weights and right-answer counts for two random starts, and classification including tied scores |
+| `tb_training_uart` | Mode B through its UART pins: train, progress polling, weights read back, classification, refusals while busy or untrained, bad requests, timeout |
+| `test_fixed_point_trainer.py`, `test_train_on_fpga.py` | The integer trainer (random numbers, rounding, learning from scratch) and the Mode B packet code |
 | `test_run_inference.py` | The Python model, the accuracy floor (at least 93%) and the packet code |
 
-The Vivado build and the real board are not covered by these scripts, and have not been run for this design.
+The Vivado build and the real board are not covered by these scripts, and have not been run for this design (neither mode).
 
 ## Limits
 
-This is a small demonstration model: four features, four hidden neurons, three classes. It is accurate on the iris data set but it only knows irises, and a flower far outside the measured ranges is still forced into one of the three species.
+This is a small demonstration model: four features, four hidden neurons, three classes. The on-chip trainer is a small fixed-point implementation and is only checked on the iris data. It is accurate on the iris data set but it only knows irises, and a flower far outside the measured ranges is still forced into one of the three species.
 
 ## Matrix-only host
 
