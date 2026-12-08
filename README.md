@@ -58,7 +58,7 @@ LEDs: `LED[0]` busy, `LED[1]` last request succeeded, `LED[2]` last request fail
 | --- | --- |
 | [rtl/top/](rtl/top/) | `neuralcore_top.v`, the board top level |
 | [rtl/nn/](rtl/nn/) | The network: `nn_inference_core`, `nn_packet_controller`, `relu_clamp`, and the generated `nn_weights_rom` |
-| [rtl/engines/](rtl/engines/) | The three matrix engines, their parts, and `matrix_engine` (picks one by `ENGINE`) |
+| [rtl/engines/](rtl/engines/) | `matrix_engine` (picks one engine by `ENGINE`), with one folder per engine: `sequential/`, `parallel/`, and `systolic/` (the multiplier plus its `systolic_array`, `processing_element` and `input_skewing`) |
 | [rtl/arith/](rtl/arith/) | `mac_unit`, the multiply-accumulate cell |
 | [rtl/uart/](rtl/uart/) | `uart_rx` and `uart_tx` |
 | [simulation/](simulation/) | SystemVerilog testbenches and a software reference model of the network |

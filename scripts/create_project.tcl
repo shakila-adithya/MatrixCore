@@ -10,10 +10,15 @@ if {[file exists [file join $out MatrixCore.xpr]]} {error "Project exists: $out.
 if {[llength [get_parts -quiet xc7a100tcsg324-1]] == 0} {error "Install Artix-7 device support first."}
 create_project MatrixCore $out -part xc7a100tcsg324-1
 set_property target_language Verilog [current_project]
-# rtl/ is split by role: top, uart, arith, engines, nn
-foreach dir {top uart arith engines nn} {
-    add_files -fileset sources_1 [glob [file join $root rtl $dir *.v]]
+# rtl/ is split into subfolders by role. Collect every .v file below it.
+proc rtl_files {dir} {
+    set files [glob -nocomplain -directory $dir *.v]
+    foreach sub [glob -nocomplain -type d -directory $dir *] {
+        lappend files {*}[rtl_files $sub]
+    }
+    return $files
 }
+add_files -fileset sources_1 [rtl_files [file join $root rtl]]
 add_files -fileset constrs_1 [file join $root constraints nexys_a7_100t.xdc]
 add_files -fileset sim_1 [glob [file join $root simulation *.sv]]
 set_property top neuralcore_top [get_filesets sources_1]

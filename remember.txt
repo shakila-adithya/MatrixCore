@@ -1,2 +1,4 @@
 mac unit - multiply and accumilate
 PE -processing elements
+UART - allows your PC to communicate with the Nexys A7 FPGA board.
+systolic - 
