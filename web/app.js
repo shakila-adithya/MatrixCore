@@ -128,6 +128,7 @@
 
   // Draws  weights × vector = result.  res[i] may be null (not computed yet).
   function drawEquation({ W, v, res, row = -1, padRows = [], names }) {
+    const isOn = r => (Array.isArray(row) ? row.includes(r) : r === row);
     $("capW").textContent = names.w;
     $("capX").textContent = names.x;
     $("capZ").textContent = names.z;
@@ -135,7 +136,7 @@
     const m = $("matrix"); m.replaceChildren();
     W.forEach((r, ri) => r.forEach(w => {
       const tone = padRows.includes(ri) || w === 0 ? "dim" : w > 0 ? "pos" : "neg";
-      m.appendChild(cell(minus(w), tone + (ri === row ? " on" : "")));
+      m.appendChild(cell(minus(w), tone + (isOn(ri) ? " on" : "")));
     }));
 
     const vec = $("vector"); vec.replaceChildren();
@@ -144,7 +145,7 @@
     const out = $("result"); out.replaceChildren();
     res.forEach((a, i) => {
       const dim = padRows.includes(i);
-      const cls = (a === null ? "dim" : dim ? "dim" : a < 0 ? "neg" : "") + (i === row ? " on" : "");
+      const cls = (a === null ? "dim" : dim ? "dim" : a < 0 ? "neg" : "") + (isOn(i) ? " on" : "");
       out.appendChild(cell(a === null ? "·" : minus(a), cls));
     });
   }
@@ -160,7 +161,7 @@
   const ease = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
   class Cancelled extends Error {}
 
-  function tween(ms, fn, id) {
+  function tween(ms, fn, id, linear = false) {
     ms = ms / speed();
     return new Promise((resolve, reject) => {
       let elapsed = 0, last = performance.now();
@@ -169,7 +170,7 @@
         if (!paused) elapsed += now - last;
         last = now;
         const t = Math.min(1, elapsed / ms);
-        fn(ease(t));
+        fn(linear ? t : ease(t));
         t < 1 ? requestAnimationFrame(frame) : resolve();
       };
       requestAnimationFrame(frame);
@@ -186,40 +187,103 @@
     return t => {
       c.setAttribute("cx", from[0] + (to[0] - from[0]) * t);
       c.setAttribute("cy", from[1] + (to[1] - from[1]) * t);
+      c.setAttribute("opacity", t > 0 && t < 1 ? 1 : 0);
     };
   }
+
+  // ---- The three matrix engines, as animations ---------------------------
+  // Cycle counts are for one 4x4 multiply, measured in simulation.
+  const ENGINES = {
+    sequential: {
+      cycles: 96,
+      note: "One multiply-accumulate unit is reused, one neuron after another.",
+    },
+    parallel: {
+      cycles: 6,
+      note: "Every neuron has its own multipliers, so all run at the same time.",
+    },
+    systolic: {
+      cycles: 12,
+      note: "Readings move through a grid in a wave, and each cell keeps a running sum.",
+    },
+  };
+  let engineMode = "systolic"; // what the board is built with by default
+
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const setLinks = (L, j, opacity) => links[L][j].forEach(l => l.setAttribute("opacity", opacity));
+  const pulseColor = w => (w >= 0 ? "var(--pos)" : "var(--neg)");
 
   async function multiplyLayer(L, input, id) {
     const W = weights[L];
     const names = L === 0 ? NAMES1 : NAMES2;
     const pad = L === 1 ? [2, 3] : [];
+    const n = pos[L + 1].length;
+    const rows = [...Array(n).keys()];
+    const totals = rows.map(j => W[j].reduce((s, w, i) => s + w * input[i], 0));
     const res = [null, null, null, null];
     if (L === 1) { res[2] = 0; res[3] = 0; }
+    const draw = row => drawEquation({ W, v: input, res, row, padRows: pad, names });
 
-    for (let j = 0; j < pos[L + 1].length; j++) {
-      const total = W[j].reduce((s, w, i) => s + w * input[i], 0);
-      const terms = W[j].map((w, i) => `${fmt(w)}×${fmt(input[i])}`).join(" + ");
-      say(`${nameOf(L, j)}\n= ${terms}\n= ${minus(total)}`);
-      drawEquation({ W, v: input, res, row: j, padRows: pad, names });
-
-      links[L][j].forEach(l => l.setAttribute("opacity", 0.9));
-      const moves = W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], w >= 0 ? "var(--pos)" : "var(--neg)"));
+    if (engineMode === "sequential") {
+      // one neuron after the other
+      for (const j of rows) {
+        const terms = W[j].map((w, i) => `${fmt(w)}×${fmt(input[i])}`).join(" + ");
+        say(`${nameOf(L, j)}\n= ${terms} = ${minus(totals[j])}`);
+        draw(j);
+        setLinks(L, j, 0.9);
+        const moves = W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], pulseColor(w)));
+        await tween(650, t => moves.forEach(m => m(t)), id);
+        pulseGroup.replaceChildren();
+        await tween(350, t => showNode(L + 1, j, totals[j] * t), id);
+        setLinks(L, j, 0.22);
+        res[j] = totals[j];
+        draw(-1);
+      }
+    } else if (engineMode === "parallel") {
+      // every neuron at the same moment
+      say(`All ${n} ${L === 0 ? "neurons" : "scores"} at once,\neach with its own multipliers.`);
+      draw(rows);
+      rows.forEach(j => setLinks(L, j, 0.9));
+      const moves = rows.flatMap(j => W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], pulseColor(w))));
       await tween(650, t => moves.forEach(m => m(t)), id);
       pulseGroup.replaceChildren();
-      await tween(350, t => showNode(L + 1, j, total * t), id);
-      links[L][j].forEach(l => l.setAttribute("opacity", 0.22));
-
-      res[j] = total;
-      drawEquation({ W, v: input, res, row: -1, padRows: pad, names });
+      await tween(350, t => rows.forEach(j => showNode(L + 1, j, totals[j] * t)), id);
+      rows.forEach(j => { setLinks(L, j, 0.22); res[j] = totals[j]; });
+      draw(-1);
+    } else {
+      // systolic: values enter staggered, running sums build up diagonally
+      const STEP = 140, TRAVEL = 450;
+      const total = TRAVEL + (INPUTS.length - 1 + n - 1) * STEP;
+      say(`Values enter in a staggered wave.\nEach cell keeps a running sum.`);
+      draw(rows);
+      const items = rows.flatMap(j => W[j].map((w, i) => ({
+        j, i, delay: (i + j) * STEP, move: pulse(pos[L][i], pos[L + 1][j], pulseColor(w)),
+      })));
+      await tween(total, t => {
+        const ms = t * total;
+        items.forEach(it => {
+          const p = clamp01((ms - it.delay) / TRAVEL);
+          it.move(p);
+          links[L][it.j][it.i].setAttribute("opacity", p > 0 && p < 1 ? 0.9 : 0.22);
+        });
+        rows.forEach(j => {
+          let partial = 0;
+          W[j].forEach((w, i) => { if (ms - (i + j) * STEP >= TRAVEL) partial += w * input[i]; });
+          showNode(L + 1, j, partial);
+        });
+      }, id, true);
+      pulseGroup.replaceChildren();
+      rows.forEach(j => { showNode(L + 1, j, totals[j]); res[j] = totals[j]; });
+      draw(-1);
     }
-    return res.slice(0, pos[L + 1].length);
+    return totals;
   }
 
   const stages = [
     async id => {
       markStep(0);
       title("Layer 1: multiply");
-      note("Each neuron mixes the weather readings with its own weights. Rain clouds, for example, likes cloud cover and humidity.");
+      note(ENGINES[engineMode].note);
       h = await multiplyLayer(0, x, id);
     },
     async id => {
@@ -239,7 +303,7 @@
     async id => {
       markStep(2);
       title("Layer 2: multiply");
-      note("Each choice adds up the neurons that support it. Only 2 scores are needed, so the last two rows are zero padding for the 4×4 matrix.");
+      note("Same engine again, now with the layer 2 weights. Only 2 scores are needed, so the last two rows are zero padding.");
       y = await multiplyLayer(1, h.map(relu), id);
     },
     async id => {
@@ -327,6 +391,18 @@
       badge.className = "badge";
     }
   }
+
+  // ---- Engine switch -----------------------------------------------------
+  const engineButtons = [...document.querySelectorAll("#engineSeg button")];
+  function setEngine(mode) {
+    engineMode = mode;
+    engineButtons.forEach(b => b.classList.toggle("sel", b.dataset.mode === mode));
+    $("cycles").textContent = `${ENGINES[mode].cycles} clock cycles per layer`;
+  }
+  engineButtons.forEach(b => {
+    b.onclick = () => { setEngine(b.dataset.mode); reset(); };
+  });
+  setEngine(engineMode);
 
   // ---- Input sliders -----------------------------------------------------
   let rerun;

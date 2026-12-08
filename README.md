@@ -97,6 +97,8 @@ python software/neuralcore_host.py 3 2 -1 1 --port COM5
 python software/nn_server.py --port COM5
 ```
 
+The demo page has an **Engine** switch (Sequential, Parallel, Systolic) that changes how the multiplication is animated and shows that engine's cycle count per layer: 96, 6 and 12. It is a visual explanation only, and it does not change what the board runs. The board is built with one engine, chosen at project creation.
+
 The host checks every answer against the CPU model. In the web page, a badge next to the title shows "computed on FPGA (full network)" and whether the numbers match the browser's own calculation.
 
 ## Test
