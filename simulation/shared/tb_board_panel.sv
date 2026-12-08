@@ -2,7 +2,7 @@
 
 // Tests the board's front panel: button filters (debounce, auto-repeat), the measurement
 // editing, the int8 conversion ROM against an independent formula, the requests the buttons
-// raise, the LEDs and the 7-segment display.
+// raise, the engine switch that cycles, the species LEDs and the 7-segment display.
 //
 // Scaled-down clock: 1 MHz, so 20 ms debounce = 20 000 clocks, 400 ms repeat delay = 400 000 clocks.
 module tb_board_panel;
@@ -26,8 +26,7 @@ module tb_board_panel;
     reg  [15:0] result_cycles = 0;
     reg  [1:0]  result_engine = 0;
     reg         train_busy = 0, train_done = 0, engines_loaded = 0;
-    reg  [15:0] epoch = 0, epochs_total = 0;
-    wire [87:0] state_out;
+    wire [127:0] state_out;
     wire [6:0]  seg_n;
     wire        dp_n;
     wire [7:0]  an_n;
@@ -40,22 +39,8 @@ module tb_board_panel;
         .train_seed(train_seed), .train_epochs(train_epochs), .use_engines(use_engines),
         .result_valid(result_valid), .result_decision(result_decision),
         .result_has_cycles(result_has_cycles), .result_cycles(result_cycles), .result_engine(result_engine),
-        .train_busy(train_busy), .train_done(train_done), .epoch(epoch), .epochs_total(epochs_total),
-        .engines_loaded(engines_loaded), .busy(1'b0), .error(1'b0), .success(1'b0),
+        .train_busy(train_busy), .train_done(train_done), .engines_loaded(engines_loaded),
         .state_out(state_out), .seg_n(seg_n), .dp_n(dp_n), .an_n(an_n), .led(led)
-    );
-
-    // ---- Mode A panel: only the LEDs differ ----
-    wire [15:0] led_a;
-    wire [31:0] x_a;
-    board_panel #(.CLK_HZ(CLK_HZ), .MODE(0)) dut_a (
-        .clk(clk), .reset(reset),
-        .btn_c(1'b0), .btn_u(1'b0), .btn_d(1'b0), .btn_l(btn_l), .btn_r(btn_r), .sw(16'd0),
-        .x(x_a), .engine(), .run_req(), .train_req(), .train_seed(), .train_epochs(), .use_engines(),
-        .result_valid(1'b0), .result_decision(2'd0), .result_has_cycles(1'b0), .result_cycles(16'd0),
-        .result_engine(2'd0), .train_busy(1'b0), .train_done(1'b0), .epoch(16'd0), .epochs_total(16'd0),
-        .engines_loaded(1'b0), .busy(1'b0), .error(1'b0), .success(1'b0),
-        .state_out(), .seg_n(), .dp_n(), .an_n(), .led(led_a)
     );
 
     integer checks = 0;
@@ -158,8 +143,9 @@ module tb_board_panel;
         check($signed(x_byte(0)) == expected_q(0, 59) && $signed(x_byte(1)) == expected_q(1, 28) &&
               $signed(x_byte(2)) == expected_q(2, 43) && $signed(x_byte(3)) == expected_q(3, 13), "start flower as int8");
         check(shown[7] == 7'h6D && shown[6] == 7'h38 && shown[5] == 7'h6D && shown[4] == 7'h6F && shown_dp[5], "display shows 'SL 5.9'");
-        check(shown[3] == 7'h40 && shown[0] == 7'h40, "no answer yet: dashes");
-        check(led[2:0] == 3'b000 && led_a[8] == 1'b1, "no species LED, feature LED 0 (Mode A)");
+        check(shown[0] == 7'h40, "no answer yet: a dash");
+        check(led == 16'd0, "no LED before the first answer");
+        check(state_out[47:40] == 8'd2 && engine == 2'd2, "starts on the systolic engine");
 
         // 3. a bouncing press counts once, a short glitch not at all
         btn_u = 1; wait_clocks(300); btn_u = 0; wait_clocks(300); btn_u = 1; wait_clocks(200); btn_u = 0; wait_clocks(500);
@@ -176,7 +162,6 @@ module tb_board_panel;
         // 4. BTNR / BTNL choose the measurement and wrap around
         press_r(50);
         check(state_out[39:32] == 8'd1 && shown[6] == 7'h1C, "BTNR: sepal width, tag 'Su'");
-        check(led_a[9] == 1'b1 && led_a[8] == 1'b0, "Mode A LED follows the selection");
         press_r(50); press_r(50);
         check(state_out[39:32] == 8'd3, "third BTNR: petal width");
         press_r(50);
@@ -196,68 +181,82 @@ module tb_board_panel;
         btn_u = 0; wait_clocks(40000);
         check(tenths_of(3) == 28, "holding BTNU stops at the upper end (2.8 cm)");
 
-        // 6. BTNC raises exactly one request, Play or Train depending on SW15
+        // 6. BTNC: Play is ignored until the chip has trained, SW15 makes it train
         sw = 16'd0;
         press_c(50);
-        check(runs == 1 && trains == 0, "BTNC plays");
-        sw[15] = 1; sw[7:4] = 4'd3;
+        check(runs == 0 && trains == 0, "Play does nothing before the first training");
+        sw[15] = 1;
         press_c(50);
-        check(runs == 1 && trains == 1, "BTNC with SW15 trains");
-        check(train_epochs == 16'd75, "SW[7:4] = 3 -> 75 epochs");
+        check(runs == 0 && trains == 1, "BTNC with SW15 trains");
+        check(train_epochs == 16'd100, "a training from the board uses 100 epochs");
         check(train_seed != 16'd0, "a seed was drawn");
-        check(shown[3] != 7'h40, "the seed is shown on the display");
-        sw[7:4] = 4'd0;
+        check(state_out[103:88] == train_seed && state_out[119:104] == 16'd100 && state_out[127:120] == 8'd1,
+              "state: seed, epochs and the training count");
         press_c(50);
-        check(train_epochs == 16'd100, "SW[7:4] = 0 -> 100 epochs");
+        check(trains == 2 && state_out[127:120] == 8'd2, "each training counts");
+        train_busy = 1; wait_clocks(10); train_busy = 0;
+        @(negedge clk); train_done = 1; @(negedge clk); train_done = 0; wait_clocks(40);
         sw[15] = 0;
+        press_c(50);
+        check(runs == 1 && trains == 2, "after training, BTNC plays");
         btn_c = 1; wait_clocks(2000000); btn_c = 0; wait_clocks(30000);
         check(runs == 2, "holding BTNC does not repeat");
 
-        // 7. engine switches
-        sw[1:0] = 2'd0; wait_clocks(5); check(engine == 2'd0, "engine 0");
-        sw[1:0] = 2'd1; wait_clocks(5); check(engine == 2'd1, "engine 1");
-        sw[1:0] = 2'd3; wait_clocks(5); check(engine == 2'd2, "switch 3 is systolic");
-        sw[13] = 1; wait_clocks(5);
-        check(!use_engines, "SW13 needs the engines loaded");
-        engines_loaded = 1; wait_clocks(5);
-        check(use_engines, "SW13 + loaded: use the matrix engines");
-        sw[13] = 0; engines_loaded = 0;
+        // 7. the engine switch: every flip is the next engine, a glitch is nothing
+        wait_clocks(60000);                       // the power-up settling time is over
+        sw[0] = 1; wait_clocks(100); sw[0] = 0; wait_clocks(30000);
+        check(engine == 2'd2, "a glitch on SW0 changes nothing");
+        sw[0] = 1; wait_clocks(40000);
+        check(engine == 2'd0 && state_out[47:40] == 8'd0, "first flip: sequential");
+        wait_clocks(2200);
+        check(shown[7] == 7'h73 && shown[6] == 7'h1C, "the left half still shows the measurement");
+        check(shown[3] == 7'h6D && shown[2] == 7'h79 && shown[1] == 7'h67, "the display names the engine: SEq");
+        sw[0] = 0; wait_clocks(40000);
+        check(engine == 2'd1, "second flip (down): parallel");
+        wait_clocks(2200);
+        check(shown[3] == 7'h73 && shown[2] == 7'h77 && shown[1] == 7'h50, "the display names the engine: PAr");
+        sw[0] = 1; wait_clocks(40000);
+        check(engine == 2'd2, "third flip: systolic");
+        wait_clocks(2200);
+        check(shown[3] == 7'h6D && shown[2] == 7'h6E && shown[1] == 7'h6D, "the display names the engine: SYS");
+        sw[0] = 0; wait_clocks(40000);
+        check(engine == 2'd0, "fourth flip: back to sequential");
+        sw[0] = 1; wait_clocks(40000);
+        sw[0] = 0; wait_clocks(40000);
+        check(engine == 2'd2, "two more flips: systolic");
+        wait_clocks(1600000);                     // the engine name times out (1.5 s)
 
-        // 8. an answer: species LED, word on the display, cycles with SW14
-        wait_clocks(2000000);   // let the seed display time out (2 s)
+        // 8. an answer: the species number on the display
+        prev_value = state_out[55:48];
         result_decision = 2'd1; result_has_cycles = 1; result_cycles = 16'd30; result_engine = 2'd2;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
-        check(led[2:0] == 3'b010 && led[7:6] == 2'd2, "LED: versicolor, engine 2");
-        check(shown[3] == 7'h3E && shown[2] == 7'h79 && shown[1] == 7'h50 && shown[0] == 7'h6D, "display shows 'VErS'");
-        check(state_out[63:56] == 8'h45, "state flags: has_cycles, has_result, versicolor");
+        check(led == 16'd0, "the LEDs are not used");
+        check(shown[3] == 7'h00 && shown[0] == 7'h06, "display shows species 1");
+        check(state_out[63:56] == 8'hC5, "state flags: trained, has_cycles, has_result, versicolor");
         check(state_out[87:80] == 8'd2 && state_out[79:64] == 16'd30, "state: cycles and engine");
-        check(state_out[55:48] == 8'd1, "answer counter");
-        sw[14] = 1; wait_clocks(2200);
-        check(shown[3] == 7'h00 && shown[2] == 7'h00 && shown[1] == 7'h00 && shown[0] == 7'h06, "SW14: display shows the species number ' 1'");
-        sw[14] = 0;
+        check(state_out[55:48] == prev_value[7:0] + 8'd1, "answer counter counts the answer");
         result_decision = 2'd2; result_has_cycles = 0;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
-        check(led[2:0] == 3'b100 && led[7:6] == 2'd0, "LED: virginica, no engine without cycles");
-        check(shown[3] == 7'h3E && shown[2] == 7'h30 && shown[1] == 7'h50 && shown[0] == 7'h3D, "display shows 'VIrG'");
-        sw[14] = 1; wait_clocks(2200);
-        check(shown[0] == 7'h5B && shown[3] == 7'h00, "SW14: virginica is number 2");
+        check(shown[0] == 7'h5B, "display shows species 2");
         result_decision = 2'd0;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
-        check(shown[0] == 7'h3F && shown[3] == 7'h00, "SW14: setosa is number 0");
-        result_decision = 2'd2;
-        @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(40);
-        sw[14] = 0;
+        check(shown[0] == 7'h3F, "display shows species 0");
 
-        // 9. training progress on the LEDs and the epoch on the display
-        epochs_total = 16'd100; epoch = 16'd0; train_busy = 1; wait_clocks(2200);
-        check(led[15:8] == 8'h00 && shown[0] == 7'h3F, "training starts: no LED, epoch 0");
-        epoch = 16'd50; wait_clocks(2200);
-        check(led[15:8] == 8'h0F && shown[1] == 7'h6D && shown[0] == 7'h3F, "half way: four LEDs, display ' 50'");
-        epoch = 16'd100; wait_clocks(2200);
-        check(led[15:8] == 8'hFF && shown[2] == 7'h06, "done: all LEDs, display '100'");
-        train_busy = 0; @(negedge clk); train_done = 1; @(negedge clk); train_done = 0; wait_clocks(2200);
-        check(led[15:8] == 8'hFF && state_out[63] == 1'b1, "trained flag set, bar stays full");
-        check(led[2:0] == 3'b000, "starting a training forgot the old answer");
+        // 9. a new training forgets the answer and Play waits for it to finish
+        train_busy = 1; wait_clocks(2200);
+        check(led == 16'd0 && shown[0] == 7'h40, "starting a training clears the answer");
+        sw[15] = 0;
+        press_c(50);
+        check(runs == 2, "Play is ignored while untrained again");
+        train_busy = 0; @(negedge clk); train_done = 1; @(negedge clk); train_done = 0; wait_clocks(40);
+        check(state_out[63] == 1'b1, "trained flag set again");
+        press_c(50);
+        check(runs == 3, "Play works again");
+
+        // 10. the matrix engines are used as soon as the PC has loaded them
+        check(!use_engines, "no matrix engines before the PC loaded them");
+        engines_loaded = 1; wait_clocks(5);
+        check(use_engines, "matrix engines once loaded");
 
         $display("ALL BOARD PANEL TESTS PASSED: %0d exact checks", checks);
         $finish;

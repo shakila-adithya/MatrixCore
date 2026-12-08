@@ -199,7 +199,7 @@ class ServerEngineChoice(unittest.TestCase):
 
 class BoardPanel(unittest.TestCase):
     """The PANEL request: what the board's buttons and switches did."""
-    PAYLOAD = struct.pack('<4bBBBBHB', 59, 28, -2, 13, 2, 1, 5, 0b11000101, 30, 2)
+    PAYLOAD = struct.pack('<4bBBBBHBHHB', 59, 28, -2, 13, 2, 1, 5, 0b11010101, 30, 2, 0xACE1, 100, 3)
 
     @staticmethod
     def response(payload):
@@ -213,7 +213,7 @@ class BoardPanel(unittest.TestCase):
         self.assertEqual(got['tenths'], [59, 28, -2, 13])
         self.assertEqual((got['selected'], got['engine'], got['run_seq']), (2, 1, 5))
         self.assertEqual((got['decision'], got['has_result'], got['has_cycles'], got['trained']), (1, True, True, True))
-        self.assertEqual((got['train_switch'], got['number_switch'], got['engines_switch']), (False, False, False))
+        self.assertEqual((got['train_switch'], got['seed'], got['epochs'], got['train_seq']), (True, 0xACE1, 100, 3))
         self.assertEqual((got['cycles'], got['engine_used']), (30, 2))
 
     def test_decode_rejects_corruption(self):

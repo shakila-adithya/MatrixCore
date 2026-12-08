@@ -178,23 +178,20 @@ UART protocol (9-byte request `A5 7C | cmd | 4 bytes | xor`, answer `7C A5 | cmd
 
 ## Using the board's buttons (both modes)
 
-The board is a front panel as well, in Mode A and Mode B alike (`rtl/shared/panel/board_panel.v`). The PC page keeps working at the same time: the chip takes requests from the PC and from the buttons in turn, and the page **follows the board** (it polls `GET /panel` every 0.4 s: the sliders move when you press the buttons, and when you press Play on the board the page runs the same flower; in Mode B after training it jumps to the classify page).
+The board is a front panel as well, in Mode A and Mode B alike (`rtl/shared/panel/board_panel.v`). The PC page keeps working at the same time: the chip takes requests from the PC and from the buttons in turn, and the page **follows the board** on every page (it polls `GET /panel` four times a second): the sliders move when you press the buttons, the engine selector follows the switch, Play on the board runs the same flower on the page, and a training started on the board shows up on the Training page (progress, chart, results) and unlocks Classify.
 
 | Control | What it does |
 |---|---|
 | BTNL / BTNR | previous / next measurement (sepal length, sepal width, petal length, petal width) |
-| BTNU / BTND | +0.1 / -0.1 cm on the selected measurement (hold to repeat, faster after a second); stops at the end of the page's slider range |
-| BTNC | **Play**: classify the flower. Mode B with SW15 up: **train** instead |
-| SW1:0 | matrix engine: 0 sequential, 1 parallel, 2 or 3 systolic |
-| SW7:4 | Mode B: number of epochs = value x 25 (0 means 100) |
-| SW13 | Mode B: classify on the 8-bit matrix engines (works once the PC has loaded the weights, otherwise on the chip's own 16-bit network) |
-| SW14 | show the species as a number instead of its name: 0 setosa, 1 versicolor, 2 virginica |
+| BTNU / BTND | +0.1 / -0.1 cm on the selected measurement (hold to repeat); stops at the end of the page's slider range |
+| BTNC | **Play**: classify the flower. Mode B with SW15 up: **train** (random seed, 100 epochs) |
+| SW0 | engine: every flip goes to the next engine (sequential, parallel, systolic, then round again) |
 | SW15 | Mode B: BTNC trains (up) or classifies (down) |
 | CPU RESET | resets the chip (the learned weights are lost) |
 
-The 7-segment display shows the measurement being edited on the left (`SL 5.9` = sepal length 5.9 cm; L is length, u is width) and the answer on the right: `SEtO`, `VErS` or `VIrG`, `----` before the first answer, the epoch while training, and the species number (SW14), and for 2 s after you start a training the random seed in hex (the seed is a free-running counter sampled when you press, so repeat a run from the PC page with that seed). LED[2:0] show the species, LED[3] busy, LED[4] error, LED[5] last request ok, LED[7:6] the engine that ran, LED[15:8] the training progress in Mode B (LED[11:8] the selected measurement in Mode A).
+The 7-segment display shows the measurement being edited on the left (`PL 4.6` = petal length 4.6 cm; L is length, u is width) and the species number on the right: **0** setosa, **1** versicolor, **2** virginica (`-` before the first answer). Both update as you press the buttons, and the page shows the same values. For 1.5 s after an SW0 flip the right side names the engine instead: `SEq`, `PAr` or `SYS`. The LEDs are not used. In Mode B, Play does nothing until the chip has been trained.
 
-Without a PC, Mode B can train and classify on the chip's own network. The 8-bit matrix-engine path (SW13) needs the PC to write the converted weights after training, because that conversion runs in software. The PANEL request that the page uses is `A5 6D ...` in Mode A and command `05` in Mode B. The pin assignments are in `constraints/nexys_a7_100t.xdc`; the starting flower and the conversion of 0.1 cm steps to the network's int8 inputs are generated from `nn_model.json` (`rtl/shared/panel/panel_features_rom.v`).
+Without a PC, Mode B can train and classify on the chip's own network. In Mode B the 8-bit matrix-engine path is used once the PC has loaded the weights, and it needs the PC to write the converted weights after training, because that conversion runs in software. The PANEL request that the page uses is `A5 6D ...` in Mode A and command `05` in Mode B. The pin assignments are in `constraints/nexys_a7_100t.xdc`; the starting flower and the conversion of 0.1 cm steps to the network's int8 inputs are generated from `nn_model.json` (`rtl/shared/panel/panel_features_rom.v`).
 
 ## Test
 

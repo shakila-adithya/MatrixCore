@@ -22,7 +22,8 @@ module seven_seg_driver #(
     localparam [4:0] C_BLANK = 5'd10, C_DASH = 5'd11, C_A = 5'd12, C_B = 5'd13, C_C = 5'd14,
                      C_D = 5'd15, C_E = 5'd16, C_F = 5'd17, C_G = 5'd18, C_I = 5'd19,
                      C_L = 5'd20, C_O = 5'd21, C_P = 5'd22, C_R = 5'd23, C_S = 5'd24,
-                     C_T = 5'd25, C_U = 5'd26, C_V = 5'd27, C_N = 5'd28, C_LOWU = 5'd29;
+                     C_T = 5'd25, C_U = 5'd26, C_V = 5'd27, C_N = 5'd28, C_LOWU = 5'd29,
+                     C_Q = 5'd30, C_Y = 5'd31;
 
     // segments a..g as bits 0..6, 1 = lit
     function [6:0] glyph;
@@ -50,6 +51,8 @@ module seven_seg_driver #(
             C_V:     glyph = 7'h3E;
             C_N:     glyph = 7'h54;
             C_LOWU:  glyph = 7'h1C;
+            C_Q:     glyph = 7'h67;
+            C_Y:     glyph = 7'h6E;
             default: glyph = 7'h00;     // blank
         endcase
     endfunction

@@ -507,35 +507,39 @@
 
   reset();
   checkBackend();
-  // ---- The board's own buttons (rtl/shared/panel/board_panel.v) ------------
-  // The server reads the board panel's state. The page follows the flower the buttons set, and
-  // plays the animation when Play is pressed on the board. Without a board /panel says so and the
-  // polling stops.
+  // ---- The board's own buttons (rtl/shared/panel/board_panel.v, panel.js) -------------
+  // panel.js turns what the buttons and the switch do into events; this page follows them: the
+  // sliders move, the engine selector follows the switch, and Play on the board plays here.
   const ENGINE_NAMES = ["sequential", "parallel", "systolic"];
-  let mirrorTimer = null;
-  async function pollPanel() {
-    let p;
-    try { p = await (await fetch("/panel")).json(); } catch (e) { return; }
-    if (!p || p.available === false) { clearInterval(mirrorTimer); mirrorTimer = null; return; }
-    if (p.error || !p.tenths) return;
-    const seen = window.__panelSeen;                 // survives the page being rebuilt
-    const now = { seq: p.run_seq, tenths: p.tenths.join(",") };
-    window.__panelSeen = now;
-    if (!seen) return;
-    const moved = seen.tenths !== now.tenths, played = seen.seq !== now.seq;
-    if (!moved && !played) return;
-    raw = p.tenths.map(t => t / 10);
-    raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
-    if (ENGINE_NAMES[p.engine] && ENGINE_NAMES[p.engine] !== engineMode) setEngine(ENGINE_NAMES[p.engine]);
-    changed();
-    if (!played) return;
-    window.dispatchEvent(new CustomEvent("board-run", { detail: { raw: raw.slice() } }));
-    if (!$("viewA").hidden) { clearTimeout(rerun); rerun = setTimeout(() => runStages(true), 200); }
+  const boardListeners = {
+    "board-flower": e => {
+      raw = e.detail.raw.slice();
+      raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
+      changed();
+    },
+    "board-engine": e => {
+      const name = ENGINE_NAMES[e.detail.engine];
+      if (name && name !== engineMode) { setEngine(name); reset(); checkBackend(); }
+    },
+    "board-play": () => {
+      if ($("viewA").hidden) return;     // the training page shows its own result (train.js)
+      clearTimeout(rerun);
+      reset();
+      rerun = setTimeout(() => runStages(true), 200);
+    },
+  };
+  Object.entries(boardListeners).forEach(([name, fn]) => window.addEventListener(name, fn));
+  // a page built after the board's first state (the training page builds this one late) catches up
+  const known = window.panelFollower && window.panelFollower.last;
+  if (known && known.tenths && !options.raw) {
+    boardListeners["board-flower"]({ detail: { raw: known.tenths.map(t => t / 10) } });
   }
-  clearInterval(mirrorTimer);
-  mirrorTimer = setInterval(pollPanel, 400);
+  if (known && ENGINE_NAMES[known.engine] && ENGINE_NAMES[known.engine] !== engineMode) setEngine(ENGINE_NAMES[known.engine]);
 
-  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; clearInterval(mirrorTimer); };
+  cancelPrevious = () => {
+    runId++; clearTimeout(rerun); checkId++;
+    Object.entries(boardListeners).forEach(([name, fn]) => window.removeEventListener(name, fn));
+  };
   if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
   }
   window.bootAnimation = boot;

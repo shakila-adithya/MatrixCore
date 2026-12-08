@@ -13,11 +13,10 @@
 // three in one bitstream (the PC then chooses per request and gets the cycle counts back).
 //
 // The board itself is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement,
-// BTNU/BTND change it, BTNC classifies, SW[1:0] pick the engine, SW14 shows the species number.
+// BTNU/BTND change it, BTNC classifies, every flip of SW0 picks the next engine.
 // The PC and the buttons can both ask; core_arbiter lets them take turns.
-// LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
-// LED[7:6] engine used, LED[11:8] selected measurement. The 7-segment display shows the flower
-// and the answer.
+// LED[2:0] show the species (0, 1, 2); the 7-segment display shows the flower and the answer.
+// The UART controller's error flag no longer has an LED.
 module inference_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200,
@@ -85,7 +84,7 @@ module inference_top #(
     wire         panel_run;
     wire [31:0]  panel_x;
     wire [1:0]   panel_engine;
-    wire [87:0]  panel_state;
+    wire [127:0] panel_state;
     wire         panel_done;
     wire [2:0]   ctl_status;     // {error, success, busy}
 
@@ -129,9 +128,7 @@ module inference_top #(
         .train_req(), .train_seed(), .train_epochs(), .use_engines(),
         .result_valid(core_done), .result_decision(core_decision),
         .result_has_cycles(1'b1), .result_cycles(core_cycles_total), .result_engine(core_engine_used),
-        .train_busy(1'b0), .train_done(1'b0), .epoch(16'd0), .epochs_total(16'd0),
-        .engines_loaded(1'b0),
-        .busy(ctl_status[0] || core_busy), .error(ctl_status[2]), .success(ctl_status[1]),
+        .train_busy(1'b0), .train_done(1'b0), .engines_loaded(1'b0),
         .state_out(panel_state),
         .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
     );

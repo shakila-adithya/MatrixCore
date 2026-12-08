@@ -25,7 +25,7 @@ module tb_training_uart;
     reg btn_c = 0, btn_u = 0, btn_d = 0, btn_l = 0, btn_r = 0;
     reg [15:0] sw = 16'd0;
     wire [15:0] led_all;
-    wire [2:0]  led = {led_all[4], led_all[5], led_all[3]};   // {error, success, busy}
+    wire [2:0]  led = dut.ctl_status;   // {error, success, busy} of the UART controller
 
     training_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
@@ -313,21 +313,25 @@ module tb_training_uart;
 
     // ---- the board's own buttons (PANEL = cmd 05) ----
     reg signed [7:0] p_tenths [0:3];
-    reg [7:0] p_sel, p_engine, p_seq, p_flags, p_engine_used;
-    reg [15:0] p_cycles;
+    reg [7:0] p_sel, p_engine, p_seq, p_flags, p_engine_used, p_train_seq;
+    reg [15:0] p_cycles, p_seed, p_epochs;
     task automatic read_panel;
         integer i;
         begin
             send_request(8'h05, 32'd0, 1'b0);
-            get_response(8'h05, 11);
+            get_response(8'h05, 16);
             for (i = 0; i < 4; i = i + 1) p_tenths[i] = observed[3 + i];
             p_sel = observed[7]; p_engine = observed[8]; p_seq = observed[9]; p_flags = observed[10];
             p_cycles = {observed[12], observed[11]}; p_engine_used = observed[13];
+            p_seed = {observed[15], observed[14]}; p_epochs = {observed[17], observed[16]}; p_train_seq = observed[18];
             done_with_response();
         end
     endtask
     task automatic press_c(input integer ms);
         begin btn_c = 1; repeat (ms * 1000) @(negedge clk); btn_c = 0; repeat (30000) @(negedge clk); end
+    endtask
+    task automatic flip_engine_switch;
+        begin sw[0] = ~sw[0]; repeat (30000) @(negedge clk); end
     endtask
 
     reg [7:0] seq0, uart_class;
@@ -339,32 +343,32 @@ module tb_training_uart;
             if (p_tenths[0] !== 8'sd59 || p_tenths[1] !== 8'sd28 || p_tenths[2] !== 8'sd43 || p_tenths[3] !== 8'sd13)
                 $fatal(1, "panel: start flower");
             if (!p_flags[7]) $fatal(1, "panel: should know the network is trained");
+            if (p_engine !== 8'd2 || p_train_seq !== 8'd0) $fatal(1, "panel: engine %0d, board trainings %0d", p_engine, p_train_seq);
             checks = checks + 1;
 
-            // Play on the chip's own network (SW13 down)
+            // Play on the chip's own network (the 8-bit weights are not loaded yet)
             seq0 = p_seq;
-            sw = 16'd0; sw[1:0] = 2'd2;
+            sw = 16'd0;
             press_c(25);
             read_panel;
             if (p_seq !== seq0 + 8'd1 || !p_flags[2]) $fatal(1, "panel: Play should give one answer");
+            if (p_flags[6]) $fatal(1, "panel: the chip's own network reports no cycles");
             send_request(CMD_CLASSIFY, dut.panel_x, 1'b0);
             get_response(CMD_CLASSIFY, 13);
             uart_class = observed[3 + 12];
             if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel class %0d, PC gets %0d", p_flags[1:0], uart_class);
-            if (led_all[2:0] !== (3'b001 << p_flags[1:0])) $fatal(1, "panel: species LED");
+            if (led_all !== (16'd1 << p_flags[1:0])) $fatal(1, "panel: only the species LED may be lit, got %b", led_all);
             done_with_response();
             checks = checks + 1;
 
-            // matrix engines: after the PC loaded the 8-bit network, SW13 uses them
+            // after the PC loaded the 8-bit network, Play runs on the matrix engines by itself (systolic first)
             for (i = 0; i < 15; i = i + 1) load_word(i);
-            sw[13] = 1;
             read_panel;                 // the PC's own CLASSIFY above counted as an answer too
             seq0 = p_seq;
             press_c(25);
             read_panel;
             if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: matrix engine run should give one answer");
             if (p_cycles !== 16'd30 || p_engine_used !== 8'd2) $fatal(1, "panel: systolic run took %0d clocks on engine %0d", p_cycles, p_engine_used);
-            if (led_all[7:6] !== 2'd2) $fatal(1, "panel: engine LEDs %b", led_all[7:6]);
             send_request(8'h22, dut.panel_x, 1'b0);
             get_response(8'h22, 36);
             uart_class = observed[3 + 28];
@@ -372,21 +376,33 @@ module tb_training_uart;
             done_with_response();
             checks = checks + 1;
 
-            // Train with SW15 up: 25 epochs. The PC is told "busy" meanwhile, and the 8-bit network is forgotten.
-            sw[13] = 0; sw[15] = 1; sw[7:4] = 4'd1;
+            // one flip of SW0: sequential engine, 198 clocks
+            flip_engine_switch;
+            read_panel;
+            if (p_engine !== 8'd0) $fatal(1, "panel: first flip should select the sequential engine, got %0d", p_engine);
+            seq0 = p_seq;
+            press_c(25);
+            read_panel;
+            if (p_seq !== seq0 + 8'd2 && p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play after the flip");
+            if (p_cycles !== 16'd198 || p_engine_used !== 8'd0) $fatal(1, "panel: sequential run took %0d clocks on engine %0d", p_cycles, p_engine_used);
+            checks = checks + 1;
+
+            // Train from the board: the PC is told "busy", the 8-bit network is forgotten, the state shows the seed
+            sw[15] = 1;
             btn_c = 1; repeat (25000) @(negedge clk); btn_c = 0; repeat (2000) @(negedge clk);
             send_request(CMD_CLASSIFY, classify_input(0), 1'b0);
             expect_nack(CMD_CLASSIFY, 8'h01);
             read_status;
             if (!st_flags[0]) $fatal(1, "panel train: the chip should be working");
             while (st_flags[0]) read_status;
-            if (!st_flags[1] || st_epoch !== 16'd25) $fatal(1, "panel train: flags %h epochs %0d", st_flags, st_epoch);
+            if (!st_flags[1] || st_epoch !== 16'd100) $fatal(1, "panel train: flags %h epochs %0d", st_flags, st_epoch);
             repeat (3000) @(negedge clk);
-            if (led_all[15:8] !== 8'hFF) $fatal(1, "panel train: progress LEDs %b", led_all[15:8]);
             send_request(8'h22, 32'h01020304, 1'b0);
             expect_nack(8'h22, 8'h03);
             read_panel;
             if (!p_flags[7]) $fatal(1, "panel: trained flag after its own training");
+            if (p_train_seq !== 8'd1 || p_epochs !== 16'd100 || p_seed === 16'd0) $fatal(1, "panel: board training count %0d epochs %0d seed %h", p_train_seq, p_epochs, p_seed);
+            if (led_all !== 16'd0) $fatal(1, "panel: LEDs must be dark after a training started, got %b", led_all);
             checks = checks + 1;
         end
     endtask

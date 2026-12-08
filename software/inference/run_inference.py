@@ -33,7 +33,7 @@ REQUEST_HEADER_2 = b'\xA5\x6C'
 REQUEST_HEADER_3 = b'\xA5\x6D'
 RESPONSE_HEADER_2 = b'\x6C\xA5'
 RESPONSE_HEADER_3 = b'\x6D\xA5'
-PANEL_PAYLOAD = 11
+PANEL_PAYLOAD = 16
 RESPONSE_LENGTH_2 = 39
 ENGINES = ['sequential', 'parallel', 'systolic']
 # Clock cycles the hardware counts for one flower, per engine: (whole run, layer 1, layer 2).
@@ -135,15 +135,16 @@ def panel_request():
 
 def decode_panel_payload(payload):
     """The board panel's state: the flower the buttons set (tenths of a cm), the selected
-    measurement, the engine switches, how many answers it has given, and the last answer."""
+    measurement, the engine, how many answers it has given, the last answer, and the last
+    training started on the board (seed, epochs, how many times it was started)."""
     if len(payload) != PANEL_PAYLOAD:
         raise ValueError('Invalid panel payload length')
-    *tenths, selected, engine, run_seq, flags, cycles, engine_used = struct.unpack('<4bBBBBHB', payload)
+    *tenths, selected, engine, run_seq, flags, cycles, engine_used, seed, epochs, train_seq =         struct.unpack('<4bBBBBHBHHB', payload)
     return {'tenths': tenths, 'selected': selected, 'engine': engine, 'run_seq': run_seq,
-            'decision': flags & 3, 'has_result': bool(flags & 4), 'train_switch': bool(flags & 8),
-            'number_switch': bool(flags & 16), 'engines_switch': bool(flags & 32),
+            'decision': flags & 3, 'has_result': bool(flags & 4), 'train_switch': bool(flags & 16),
             'has_cycles': bool(flags & 64), 'trained': bool(flags & 128),
-            'cycles': cycles, 'engine_used': engine_used}
+            'cycles': cycles, 'engine_used': engine_used,
+            'seed': seed, 'epochs': epochs, 'train_seq': train_seq}
 
 
 def decode_panel(packet):

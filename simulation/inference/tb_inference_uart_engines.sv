@@ -24,7 +24,7 @@ module tb_inference_uart_engines;
     reg btn_c = 0, btn_u = 0, btn_d = 0, btn_l = 0, btn_r = 0;
     reg [15:0] sw = 16'd0;
     wire [15:0] led_all;
-    wire [2:0]  led = {led_all[4], led_all[5], led_all[3]};   // {error, success, busy}
+    wire [2:0]  led = dut.ctl_status;   // {error, success, busy} of the UART controller
 
     inference_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(3)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
@@ -159,7 +159,8 @@ module tb_inference_uart_engines;
     // ---- the board's panel, read over the UART (header A5 6D) ----
     reg signed [7:0] p_tenths [0:3];
     reg [7:0] p_sel, p_engine, p_seq, p_flags, p_engine_used;
-    reg [15:0] p_cycles;
+    reg [15:0] p_cycles, p_seed, p_epochs;
+    reg [7:0] p_train_seq;
     task automatic read_panel;
         integer i;
         reg [7:0] sum;
@@ -167,15 +168,16 @@ module tb_inference_uart_engines;
             send_byte(8'hA5); send_byte(8'h6D);
             for (i = 0; i < 4; i = i + 1) send_byte(8'h00);
             send_byte(8'h00);
-            wait (received == 14);
+            wait (received == 19);
             repeat (50) @(negedge clk);
             if (observed[0] !== 8'h6D || observed[1] !== 8'hA5) $fatal(1, "panel response header wrong");
             sum = 8'd0;
-            for (i = 0; i < 11; i = i + 1) sum = sum ^ observed[2 + i];
-            if (observed[13] !== sum) $fatal(1, "panel response checksum wrong");
+            for (i = 0; i < 16; i = i + 1) sum = sum ^ observed[2 + i];
+            if (observed[18] !== sum) $fatal(1, "panel response checksum wrong");
             for (i = 0; i < 4; i = i + 1) p_tenths[i] = observed[2 + i];
             p_sel = observed[6]; p_engine = observed[7]; p_seq = observed[8]; p_flags = observed[9];
             p_cycles = {observed[11], observed[10]}; p_engine_used = observed[12];
+            p_seed = {observed[14], observed[13]}; p_epochs = {observed[16], observed[15]}; p_train_seq = observed[17];
             requests = requests + 1;
             @(negedge clk);
             received = 0;
@@ -243,13 +245,17 @@ module tb_inference_uart_engines;
         end
 
         // 7. the board's buttons
-        sw[1:0] = 2'd1;                              // parallel engine
+        // every flip of SW0 is the next engine: systolic -> sequential -> parallel
+        repeat (30000) @(negedge clk);
+        sw[0] = 1; repeat (30000) @(negedge clk);
+        sw[0] = 0; repeat (30000) @(negedge clk);
         read_panel;
         seq0 = p_seq;
         if (p_tenths[0] !== 8'sd59 || p_tenths[1] !== 8'sd28 || p_tenths[2] !== 8'sd43 || p_tenths[3] !== 8'sd13)
             $fatal(1, "panel: start flower should be 5.9 2.8 4.3 1.3");
         if (p_sel !== 0 || p_engine !== 1) $fatal(1, "panel: selection %0d engine %0d", p_sel, p_engine);
         if (!p_flags[2]) $fatal(1, "panel: the answers to the UART requests above are shown too");
+        if (p_epochs !== 16'd100 || p_train_seq !== 8'd0) $fatal(1, "panel: Mode A has no training (epochs %0d, count %0d)", p_epochs, p_train_seq);
 
         // BTNU on the selected measurement, BTNR to the next one and BTND on that one
         btn_u = 1; repeat (25000) @(negedge clk); btn_u = 0; repeat (30000) @(negedge clk);

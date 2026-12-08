@@ -245,7 +245,14 @@
   $("tabTrain").onclick = showTraining;
   $("tabClassify").onclick = () => showClassify();
   // Play pressed on the board after training: show the classify page and run it there
-  window.addEventListener("board-run", e => { if (trained && animModel && view !== "A") showClassify(true, e.detail.raw); });
+  window.addEventListener("board-play", e => { if (trained && animModel && view !== "A") showClassify(true, e.detail.raw); });
+  // the board's arrow buttons change the flower here too
+  window.addEventListener("board-flower", e => {
+    if (e.detail.raw.every((v, i) => v === raw[i])) return;
+    raw = e.detail.raw.slice();
+    raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
+    flowerChanged();
+  });
 
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));
@@ -469,6 +476,7 @@
   async function refresh() {
     try {
       const st = await api("/status");
+      if (st.run_id) knownRunId = st.run_id;
       if (st.initial && !initialNet) { initialNet = st.initial; weightScale = maxWeight(initialNet); drawNetwork(initialNet); }
       render(st);
       if (st.phase === "done") { clearInterval(poll); poll = null; play(st, false); }
@@ -487,9 +495,9 @@
   const trainBtn = $("trainBtn");
   const trainLabel = () => (info && info.backend === "fpga" ? "Train on the FPGA" : "Train (Python model)");
 
-  trainBtn.onclick = async () => {
-    const seed = parseSeed(), epochs = parseEpochs();
-    if (seed === null || epochs === null) { note("Seed: 1 to 65535 (or 0x0001 to 0xFFFF). Epochs: 1 to 500.", true); return; }
+  // Everything that belongs to the previous training goes, before a new one (or one that
+  // someone started on the board) is shown.
+  function prepareTrainingView() {
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
     trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId; ++playId; skipNow = null;
@@ -500,6 +508,39 @@
     $("badgeB").className = "badge";
     $("badgeB").textContent = backendName();
     note("");
+  }
+
+  // A training the page did not start (the board's train button): the server noticed it and
+  // gives every training a run_id, so the page takes it over like its own.
+  let knownRunId = 0;
+  const seedText = seed => "0x" + seed.toString(16).toUpperCase().padStart(4, "0");
+  async function watchRuns() {
+    if (poll || trainBtn.disabled || !info || info.mode !== "training") return;
+    let st;
+    try { st = await api("/status"); } catch (e) { return; }
+    if (!st.run_id || st.run_id === knownRunId) return;
+    knownRunId = st.run_id;
+    if (st.phase !== "running" && st.phase !== "done") return;
+    prepareTrainingView();
+    if (view !== "B") showTraining();
+    $("seed").value = seedText(st.seed);
+    $("epochs").value = st.epochs;
+    $("netNote").textContent = `seed ${seedText(st.seed)}`;
+    if (st.phase === "running") {
+      initialNet = st.initial; weightScale = maxWeight(initialNet); drawNetwork(initialNet);
+      render({ phase: "running", epoch: st.epoch || 0, epochs: st.epochs });
+      refresh();
+      poll = setInterval(refresh, 120);
+    } else {
+      play(st, false);
+    }
+  }
+  setInterval(watchRuns, 500);
+
+  trainBtn.onclick = async () => {
+    const seed = parseSeed(), epochs = parseEpochs();
+    if (seed === null || epochs === null) { note("Seed: 1 to 65535 (or 0x0001 to 0xFFFF). Epochs: 1 to 500.", true); return; }
+    prepareTrainingView();
     try {
       await api("/train", { seed, epochs });
     } catch (e) {
@@ -539,6 +580,7 @@
     // the server may already hold a result (page reloaded)
     try {
       const st = await api("/status");
+      knownRunId = st.run_id || 0;
       if (st.phase === "running") {
         $("seed").value = "0x" + st.seed.toString(16).toUpperCase().padStart(4, "0");
         $("epochs").value = st.epochs;

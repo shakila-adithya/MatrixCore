@@ -1,31 +1,30 @@
 `timescale 1ns/1ps
 
-// The board's front panel: push buttons, switches, LEDs and the 7-segment display, the same
-// for Mode A (fixed weights) and Mode B (the chip trains itself).
+// The board's front panel, the same for Mode A (fixed weights) and Mode B (the chip trains itself).
 //
 //   BTNL / BTNR   previous / next measurement (sepal length, sepal width, petal length, petal width)
 //   BTNU / BTND   +0.1 / -0.1 cm on the selected one (hold to repeat), within the page's slider range
 //   BTNC          Play: classify the flower.  Mode B with SW15 up: train instead.
-//   SW[1:0]       matrix engine 0 sequential, 1 parallel, 2 or 3 systolic
-//   SW[7:4]       Mode B: epochs to train, value x 25 (0 means 100)
-//   SW13          Mode B: classify on the 8-bit matrix engines (when the PC has loaded them)
-//   SW14          show the species as a number (0 setosa, 1 versicolor, 2 virginica) instead of its name
+//   SW0           engine: every flip moves to the next matrix engine (sequential, parallel, systolic, ...)
 //   SW15          Mode B: BTNC trains (up) or classifies (down)
 //
-// The panel only raises requests (one clock pulse); whoever owns the core (see core_arbiter)
-// decides when they run. The measurements are kept in tenths of a cm, like the page's sliders,
-// and panel_features_rom (generated from the model file) turns them into the network's int8 inputs.
+// The 7-segment display shows, on the left, the measurement being edited with its value ("PL 4.6" =
+// petal length 4.6 cm; L = length, u = width) and, on the right, the species number: 0 setosa,
+// 1 versicolor, 2 virginica, or "-" before the first answer. The LEDs are not used. For 1.5 s after an engine flip the right half names the engine instead:
+// SEq (sequential), PAr (parallel), SYS (systolic).
 //
-// Display, left half:  tag + value, e.g. "PL 4.6" = petal length 4.6 cm  (L = length, u = width)
-//          right half: the species (SEtO, VErS, VIrG), "----" before the first answer, the epoch
-//                      while training, the species number (SW14), or the training seed in hex for 2 s.
-// LEDs: [2:0] species, [3] busy, [4] error, [5] last request ok, [7:6] engine used,
-//       Mode B [15:8] training progress, Mode A [11:8] the selected measurement.
+// The panel only raises requests (one clock pulse); whoever owns the core (core_arbiter,
+// trainer_arbiter) decides when they run. Mode B Play is ignored until the chip has been trained,
+// and uses the 8-bit matrix engines as soon as the PC has loaded them (else the chip's own network).
+// The measurements are kept in tenths of a cm, like the page's sliders, and panel_features_rom
+// (generated from the model file) turns them into the network's int8 inputs. A training started here
+// uses a seed taken from a free-running counter at the press, and 100 epochs.
 //
-// state_out (11 bytes, little endian) is what the PC reads with its PANEL request:
+// state_out (16 bytes, little endian) is what the PC reads with its PANEL request:
 //   byte 0..3 the four measurements in tenths of a cm (int8), 4 selected measurement,
-//   5 engine switch, 6 count of answers (wraps), 7 flags {trained, has_cycles, SW13, SW14, SW15,
-//   has_result, decision[1:0]}, 8..9 cycles of the last answer, 10 engine that ran it
+//   5 engine, 6 count of answers (wraps), 7 flags {trained, has_cycles, 0, 0, SW15, has_result,
+//   decision[1:0]}, 8..9 cycles of the last answer, 10 engine that ran it,
+//   11..12 seed of the last training started here, 13..14 its epochs, 15 count of trainings started here
 module board_panel #(
     parameter CLK_HZ = 100000000,
     parameter MODE   = 0           // 0 = Mode A, 1 = Mode B
@@ -42,7 +41,7 @@ module board_panel #(
     output reg          run_req,           // classify, one clock pulse
     output reg          train_req,         // train, one clock pulse
     output reg  [15:0]  train_seed,
-    output reg  [15:0]  train_epochs,
+    output wire [15:0]  train_epochs,
     output wire         use_engines,       // classify on the 8-bit matrix engines
 
     // what happened (from whichever side asked)
@@ -53,14 +52,9 @@ module board_panel #(
     input  wire [1:0]   result_engine,
     input  wire         train_busy,
     input  wire         train_done,        // pulse
-    input  wire [15:0]  epoch,
-    input  wire [15:0]  epochs_total,
     input  wire         engines_loaded,
-    input  wire         busy,
-    input  wire         error,
-    input  wire         success,
 
-    output wire [87:0]  state_out,
+    output wire [127:0] state_out,
     output wire [6:0]   seg_n,
     output wire         dp_n,
     output wire [7:0]   an_n,
@@ -68,10 +62,9 @@ module board_panel #(
 );
 
     // ---- character codes (same as seven_seg_driver) ----
-    localparam [4:0] C_BLANK = 5'd10, C_DASH = 5'd11, C_A = 5'd12, C_B = 5'd13, C_C = 5'd14,
-                     C_D = 5'd15, C_E = 5'd16, C_G = 5'd18, C_I = 5'd19,
-                     C_L = 5'd20, C_O = 5'd21, C_P = 5'd22, C_R = 5'd23, C_S = 5'd24,
-                     C_T = 5'd25, C_V = 5'd27, C_LOWU = 5'd29, C_F = 5'd17;
+    localparam [4:0] C_BLANK = 5'd10, C_DASH = 5'd11, C_A = 5'd12, C_E = 5'd16, C_G = 5'd18,
+                     C_I = 5'd19, C_L = 5'd20, C_O = 5'd21, C_P = 5'd22, C_R = 5'd23, C_S = 5'd24,
+                     C_T = 5'd25, C_V = 5'd27, C_LOWU = 5'd29, C_Q = 5'd30, C_Y = 5'd31;
 
     // ---- buttons ----
     wire step_c, step_u, step_d, step_l, step_r;
@@ -80,6 +73,15 @@ module board_panel #(
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(1)) f_d (.clk(clk), .reset(reset), .raw(btn_d), .step(step_d), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_l (.clk(clk), .reset(reset), .raw(btn_l), .step(step_l), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_r (.clk(clk), .reset(reset), .raw(btn_r), .step(step_r), .level());
+
+    // ---- the engine switch: every flip (up or down) moves to the next engine ----
+    wire engine_switch;
+    button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_engine (.clk(clk), .reset(reset), .raw(sw[0]), .step(), .level(engine_switch));
+    reg        engine_switch_d;
+    reg  [1:0] engine_sel;            // 0 sequential, 1 parallel, 2 systolic
+    reg [31:0] engine_show;           // clocks left to name the engine on the display
+    reg [31:0] boot_hold;             // the first flip after power-up is the switch's position, not a flip
+    wire       flipped = (engine_switch != engine_switch_d) && boot_hold == 0;
 
     // ---- the flower, in tenths of a cm ----
     wire [35:0] range_min, range_max, defaults;
@@ -114,40 +116,57 @@ module board_panel #(
     end
 
     assign x      = x_reg;
-    assign engine = (sw[1:0] == 2'd3) ? 2'd2 : sw[1:0];
-    assign use_engines = (MODE == 1) ? (sw[13] && engines_loaded) : 1'b0;
+    assign engine = engine_sel;
+    assign use_engines = (MODE == 1) && engines_loaded;
+    assign train_epochs = 16'd100;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            engine_switch_d <= 1'b0;
+            engine_sel      <= 2'd2;
+            engine_show     <= 32'd0;
+            boot_hold       <= CLK_HZ / 20;
+        end else begin
+            engine_switch_d <= engine_switch;
+            if (boot_hold != 0) boot_hold <= boot_hold - 1'b1;
+            if (engine_show != 0) engine_show <= engine_show - 1'b1;
+            if (flipped) begin
+                engine_sel  <= (engine_sel == 2'd2) ? 2'd0 : engine_sel + 1'b1;
+                engine_show <= (3 * CLK_HZ) / 2;
+            end
+        end
+    end
 
     // ---- requests ----
     reg [15:0] free_run;
-    reg [31:0] seed_show;             // clocks left to show the seed
-    wire [15:0] epochs_pick = (sw[7:4] == 4'd0) ? 16'd100 : {8'd0, sw[7:4]} * 16'd25;
+    reg [7:0]  train_seq;
+    reg [15:0] last_seed;
+    reg        trained;
 
     always @(posedge clk) begin
         if (reset) begin
             free_run <= 16'd1;
             run_req <= 1'b0;  train_req <= 1'b0;
-            train_seed <= 16'hACE1;  train_epochs <= 16'd100;
-            seed_show <= 32'd0;
+            train_seed <= 16'hACE1;  train_seq <= 8'd0;  last_seed <= 16'hACE1;
         end else begin
             free_run <= free_run + 1'b1;
             run_req <= 1'b0;
             train_req <= 1'b0;
-            if (seed_show != 0) seed_show <= seed_show - 1'b1;
             if (step_c) begin
                 if (MODE == 1 && sw[15]) begin
-                    train_req    <= 1'b1;
-                    train_seed   <= (free_run == 16'd0) ? 16'hACE1 : free_run;
-                    train_epochs <= epochs_pick;
-                    seed_show    <= 2 * CLK_HZ;
-                end else begin
-                    run_req <= 1'b1;
+                    train_req  <= 1'b1;
+                    train_seed <= (free_run == 16'd0) ? 16'hACE1 : free_run;
+                    last_seed  <= (free_run == 16'd0) ? 16'hACE1 : free_run;
+                    train_seq  <= train_seq + 1'b1;
+                end else if (MODE == 0 || trained) begin
+                    run_req <= 1'b1;       // Mode B: nothing to classify with until the chip has trained
                 end
             end
         end
     end
 
     // ---- the last answer ----
-    reg        have_result, has_cycles, trained;
+    reg        have_result, has_cycles;
     reg [1:0]  decision, used_engine;
     reg [15:0] cycles;
     reg [7:0]  run_seq;
@@ -175,8 +194,9 @@ module board_panel #(
         end
     end
 
-    assign state_out = {6'd0, used_engine, cycles,
-                        trained, has_cycles, sw[13], sw[14], sw[15], have_result, decision,
+    assign state_out = {train_seq, 16'd100, last_seed,
+                        6'd0, used_engine, cycles,
+                        trained, has_cycles, 2'b00, sw[15], have_result, decision,
                         run_seq, 6'd0, engine, 6'd0, sel,
                         tens[27 +: 8], tens[18 +: 8], tens[9 +: 8], tens[0 +: 8]};
 
@@ -193,42 +213,20 @@ module board_panel #(
     end
     wire [4:0] whole_char = negative ? C_DASH : {1'b0, whole};
 
-    // right half
-    function [4:0] hex_char;
-        input [3:0] n;
-        hex_char = (n < 10) ? {1'b0, n} : (C_A + (n - 4'd10));
-    endfunction
-
-    reg [15:0] shown_number;
-    reg [4:0]  r3, r2, r1, r0;
-    wire [3:0] n3 = (shown_number / 1000) % 10;
-    wire [3:0] n2 = (shown_number / 100) % 10;
-    wire [3:0] n1 = (shown_number / 10) % 10;
-    wire [3:0] n0 = shown_number % 10;
-
+    // right half: the engine for a moment after a flip, else the species
+    reg [4:0] r3, r2, r1, r0;
     always @* begin
-        shown_number = epoch;
-        if (shown_number > 16'd9999) shown_number = 16'd9999;
         r3 = C_DASH; r2 = C_DASH; r1 = C_DASH; r0 = C_DASH;
-        if (seed_show != 0) begin
-            r3 = hex_char(train_seed[15:12]); r2 = hex_char(train_seed[11:8]);
-            r1 = hex_char(train_seed[7:4]);   r0 = hex_char(train_seed[3:0]);
-        end else if (MODE == 1 && train_busy) begin
-            r3 = (shown_number >= 1000) ? {1'b0, n3} : C_BLANK;
-            r2 = (shown_number >= 100)  ? {1'b0, n2} : C_BLANK;
-            r1 = (shown_number >= 10)   ? {1'b0, n1} : C_BLANK;
-            r0 = {1'b0, n0};
-        end else if (sw[14]) begin
-            // the species as a number: 0, 1 or 2 on the last digit
-            if (have_result) begin
-                r3 = C_BLANK; r2 = C_BLANK; r1 = C_BLANK; r0 = {3'b000, decision};
-            end
-        end else if (have_result) begin
-            case (decision)
-                2'd0:    begin r3 = C_S; r2 = C_E; r1 = C_T; r0 = C_O; end   // setosa
-                2'd1:    begin r3 = C_V; r2 = C_E; r1 = C_R; r0 = C_S; end   // versicolor
-                default: begin r3 = C_V; r2 = C_I; r1 = C_R; r0 = C_G; end   // virginica
+        if (engine_show != 0) begin
+            r0 = C_BLANK;
+            case (engine_sel)
+                2'd0:    begin r3 = C_S; r2 = C_E; r1 = C_Q; end   // SEq
+                2'd1:    begin r3 = C_P; r2 = C_A; r1 = C_R; end   // PAr
+                default: begin r3 = C_S; r2 = C_Y; r1 = C_S; end   // SYS
             endcase
+        end else begin
+            r3 = C_BLANK; r2 = C_BLANK; r1 = C_BLANK;
+            r0 = have_result ? {3'b000, 2'b00, decision} : C_DASH;   // species number 0, 1 or 2
         end
     end
 
@@ -239,23 +237,7 @@ module board_panel #(
         .seg_n(seg_n), .dp_n(dp_n), .an_n(an_n)
     );
 
-    // ---- LEDs ----
-    wire [3:0] bar_full = (epochs_total == 0) ? 4'd0 :
-                          (trained && !train_busy) ? 4'd8 :
-                          ((epoch * 8) / epochs_total);
-    integer k;
-    always @* begin
-        led = 16'd0;
-        led[2:0]  = have_result ? (3'b001 << decision) : 3'b000;
-        led[3]    = busy;
-        led[4]    = error;
-        led[5]    = success;
-        led[7:6]  = has_cycles ? used_engine : 2'd0;
-        if (MODE == 1) begin
-            for (k = 0; k < 8; k = k + 1) led[8 + k] = (k < bar_full);
-        end else begin
-            led[11:8] = 4'b0001 << sel;
-        end
-    end
+    // ---- LEDs: not used ----
+    always @* led = 16'd0;
 
 endmodule

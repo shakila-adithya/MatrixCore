@@ -22,7 +22,7 @@ module tb_inference_uart;
     reg  rx = 1'b1;
     wire tx;
     wire [15:0] led_all;
-    wire [2:0]  led = {led_all[4], led_all[5], led_all[3]};   // {error, success, busy}
+    wire [2:0]  led = dut.ctl_status;   // {error, success, busy} of the UART controller
 
     inference_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(2)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),

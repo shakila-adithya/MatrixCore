@@ -25,7 +25,7 @@
 //                    request with engine choice. Answer payload (36 bytes): 4 hidden values
 //                    (int32), 3 scores (int32), species, engine, then the cycle counts (u16
 //                    each): whole run, layer 1, layer 2. Refused until all 15 words are loaded.
-//   cmd 05 PANEL     answer payload (11 bytes): what the board's buttons did, see board_panel.v.
+//   cmd 05 PANEL     answer payload (16 bytes): what the board's buttons did, see board_panel.v.
 //   cmd FF NACK      ... reason 03 = the 8-bit network is not loaded yet.
 //
 // Bad input is dropped and flagged on the error LED, like in Mode A: a wrong checksum, an
@@ -62,7 +62,7 @@ module trainer_controller #(
     input  wire [1:0]   core_class_decision,
     input  wire [671:0] core_network,       // {b2, w2, b1, w1}
     input  wire         core_train_started, // a training began (from the PC or the panel)
-    input  wire [87:0]  panel_state,        // board_panel state_out
+    input  wire [127:0] panel_state,        // board_panel state_out
     output wire         nn_loaded,          // all 15 words of the 8-bit network are in
 
     // 8-bit network on the matrix engines (nn_inference_core with WRITABLE_WEIGHTS)
@@ -246,8 +246,8 @@ module trainer_controller #(
                                 state <= SEND_BYTE;
                             end
                             CMD_PANEL: begin
-                                payload <= {584'd0, panel_state};
-                                payload_length <= 7'd11;
+                                payload <= {544'd0, panel_state};
+                                payload_length <= 7'd16;
                                 state <= SEND_BYTE;
                             end
                             CMD_TRAIN: begin

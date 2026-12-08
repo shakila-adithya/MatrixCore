@@ -89,13 +89,16 @@ class TrainingService:
         self.engines_ready = False  # ... and the board's matrix engines hold it
         self.engines_note = None
         self.panel_timeouts = 0
+        self.run_counter = 0        # counts trainings, from the PC or from the board's buttons
         self.state = self._fresh()
+        if self.board:
+            threading.Thread(target=self._watch_board_trainings, daemon=True).start()
 
     @staticmethod
     def _fresh():
         return {'phase': 'idle', 'epoch': 0, 'epochs': 0, 'seed': None, 'train_hits': None,
                 'test_hits': None, 'initial': None, 'net': None, 'matches': None, 'error': None,
-                'seconds': None, 'history': None, 'test_results': None}
+                'seconds': None, 'history': None, 'test_results': None, 'run_id': 0}
 
     def status(self):
         with self.lock:
@@ -114,7 +117,8 @@ class TrainingService:
             if self.state['phase'] == 'running':
                 raise Busy('training is already running')
             self.state = self._fresh()
-            self.state.update(phase='running', seed=seed, epochs=epochs,
+            self.run_counter += 1
+            self.state.update(phase='running', seed=seed, epochs=epochs, run_id=self.run_counter,
                               initial=fp.initial_weights(seed))   # the chip draws exactly these
             self.net = None
             self.model8 = None
@@ -149,10 +153,13 @@ class TrainingService:
         return [{'x': list(x), 'label': label, 'pred': fp.forward(net, x)['decision']}
                 for x, label in self.split[1]]
 
-    def _run_board(self, seed, epochs):
+    def _run_board(self, seed, epochs, started=False):
+        """Train on the board and read the result back. started=True when the board's own buttons
+        already started this training (the chip is working or done), so TRAIN is not sent again."""
         begin = time.perf_counter()
         with self.board_lock:
-            self.board.call(host.train_request(seed, epochs))
+            if not started:
+                self.board.call(host.train_request(seed, epochs))
             while True:
                 status = host.decode_status(self.board.call(host.request(host.CMD_STATUS))[1])
                 self._set(epoch=status['epoch'])
@@ -171,6 +178,53 @@ class TrainingService:
         self._prepare_model8(learned)
         self._set(train_hits=status['train_hits'], test_hits=status['test_hits'], net=copy_net(learned),
                   matches=replay_ok, seconds=seconds, history=history, test_results=results, phase='done')
+
+    def _watch_board_trainings(self):
+        """A training started with the board's buttons is not a request the server made, so the
+        page would never hear of it. The panel counts them (train_seq): when the count moves, take
+        over like a PC-started training: remember the seed and epochs, wait for the chip to finish,
+        read the weights back, replay the learning for the page."""
+        last = None
+        while True:
+            time.sleep(0.3)
+            try:
+                if self.panel_timeouts >= 3:
+                    return                       # a bitstream without the panel
+                with self.lock:
+                    running = self.state['phase'] == 'running'
+                if running:
+                    continue
+                with self.board_lock:
+                    _, payload = self.board.call(host.panel_request())
+                self.panel_timeouts = 0
+                p = nc.decode_panel_payload(payload)
+                if last is not None and p['train_seq'] != last and 0 < p['seed'] < 65536 and 0 < p['epochs'] <= MAX_EPOCHS:
+                    self._adopt_board_training(p['seed'], p['epochs'])
+                last = p['train_seq']
+            except TimeoutError:
+                self.panel_timeouts += 1
+            except Exception:
+                pass                             # the board was busy; look again
+
+    def _adopt_board_training(self, seed, epochs):
+        with self.lock:
+            if self.state['phase'] == 'running':
+                return
+            self.state = self._fresh()
+            self.run_counter += 1
+            self.state.update(phase='running', seed=seed, epochs=epochs, run_id=self.run_counter,
+                              initial=fp.initial_weights(seed))
+            self.net = None
+            self.model8 = None
+            self.engines_ready = False
+            self.engines_note = None
+        threading.Thread(target=self._run_board_guarded, args=(seed, epochs), daemon=True).start()
+
+    def _run_board_guarded(self, seed, epochs):
+        try:
+            self._run_board(seed, epochs, started=True)
+        except Exception as e:
+            self._set(phase='error', error=str(e))
 
     def _prepare_model8(self, net):
         """Convert the learned weights to 8 bit and, on the board, write them to the matrix engines

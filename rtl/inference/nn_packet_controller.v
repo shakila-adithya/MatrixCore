@@ -25,8 +25,8 @@
 // The cycle counts are counted by the hardware (see nn_inference_core).
 //
 // Panel request (7 bytes):   A5 6D | 00 00 00 00 | 00      reads what the board's buttons did
-// Response (14 bytes):  6D A5 | payload (11 bytes) | xor   see board_panel.v (state_out): the four
-//   measurements in tenths of a cm, selected one, engine switch, answer count, flags, cycles, engine
+// Response (19 bytes):  6D A5 | payload (16 bytes) | xor   see board_panel.v (state_out): the four
+//   measurements in tenths of a cm, selected one, engine, answer count, flags, cycles, engine used, training seed/epochs/count
 //
 // Bad input is dropped and flagged on the error LED:
 //   - a wrong checksum
@@ -64,7 +64,7 @@ module nn_packet_controller #(
     input  wire [1:0]   core_decision,
 
     // what the board's panel did (board_panel state_out)
-    input  wire [87:0]  panel_state,
+    input  wire [127:0] panel_state,
 
     // Status: {error, success, busy}
     output wire [2:0]   status
@@ -78,7 +78,7 @@ module nn_packet_controller #(
     localparam [7:0] REQUEST_HEADER_2  = 8'h6C;   // request with engine choice, answered with cycle counts
     localparam [7:0] REQUEST_HEADER_3  = 8'h6D;   // panel state request
     localparam [7:0] RESPONSE_HEADER_3 = 8'h6D;
-    localparam PANEL_BYTES = 11;
+    localparam PANEL_BYTES = 16;
     localparam [7:0] RESPONSE_HEADER_0 = 8'h6B;
     localparam [7:0] RESPONSE_HEADER_2 = 8'h6C;
     localparam [7:0] RESPONSE_HEADER_1 = 8'hA5;
@@ -217,7 +217,7 @@ module nn_packet_controller #(
                     CHECK_SUM: begin
                         if (rx_valid) begin
                             if (rx_data == request_xor && panel_request) begin
-                                payload      <= {{(8*PAYLOAD_BYTES-88){1'b0}}, panel_state};
+                                payload      <= {{(8*PAYLOAD_BYTES-128){1'b0}}, panel_state};
                                 send_index   <= 6'd0;
                                 response_xor <= 8'd0;
                                 state        <= SEND_BYTE;

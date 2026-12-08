@@ -7,6 +7,7 @@ checked against the CPU model.
 import argparse
 import json
 import sys
+import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import run_inference as nc  # noqa: E402
 
 WEB = Path(__file__).resolve().parent.parent.parent / 'web'
 COMPARED = ('hidden', 'scores', 'decision')
+SERIAL_LOCK = threading.Lock()   # /forward and /panel run in different threads but share one COM port
 
 
 def forward(port, x, engine=None, transact=None):
@@ -26,7 +28,8 @@ def forward(port, x, engine=None, transact=None):
     result = expected
     out = {}
     if port:
-        result, _ = (transact or nc.transact)(port, x, engine=engine)
+        with SERIAL_LOCK:
+            result, _ = (transact or nc.transact)(port, x, engine=engine)
         if any(result[k] != expected[k] for k in COMPARED):
             raise RuntimeError('FPGA result differs from CPU model')
         if engine is not None:
@@ -53,7 +56,8 @@ def panel(port, transact_panel=None):
     if not port or _panel_timeouts >= 3:
         return {'available': False}
     try:
-        state = (transact_panel or nc.transact_panel)(port)
+        with SERIAL_LOCK:
+            state = (transact_panel or nc.transact_panel)(port)
     except TimeoutError:
         _panel_timeouts += 1
         raise

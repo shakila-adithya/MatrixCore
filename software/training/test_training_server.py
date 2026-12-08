@@ -24,6 +24,14 @@ class FakeChip:
         self.split, self.net, self.polls_left, self.epochs, self.trained = split, None, 0, 0, False
         self.log = []
         self.words = {}
+        self.panel_seq = 0           # trainings started with the board's buttons
+        self.panel_seed = 0xACE1
+
+    def press_train(self, seed):
+        """Someone pressed the board's train button: the chip trains by itself."""
+        self.net = fp.train(seed, 100, self.split)
+        self.polls_left, self.trained, self.epochs, self.words = 3, False, 100, {}
+        self.panel_seed, self.panel_seq = seed, (self.panel_seq + 1) % 256
 
     def _model8(self):
         w = [self.words[i] for i in range(host.WORD_COUNT)]
@@ -53,10 +61,11 @@ class FakeChip:
                 if self.trained and self.net else (0, 0)
             epoch = self.epochs if not working and self.trained else 1
             return cmd, struct.pack('<BHBB', int(working) | (int(self.trained) << 1), epoch, tr, te)
+        if cmd == host.CMD_PANEL:
+            return cmd, struct.pack('<4bBBBBHBHHB', 59, 28, 43, -2, 3, 2, 7, 0b01000101, 18, 1,
+                                    self.panel_seed, 100, self.panel_seq)
         if self.polls_left > 0:
             raise RuntimeError(f'Command {cmd:02X} refused: the chip is busy')
-        if cmd == host.CMD_PANEL:
-            return cmd, struct.pack('<4bBBBBHB', 59, 28, 43, -2, 3, 2, 7, 0b01000101, 18, 1)
         if host.CMD_LOAD_FIRST <= cmd < host.CMD_LOAD_FIRST + host.WORD_COUNT:
             self.words[cmd - host.CMD_LOAD_FIRST] = bytes(args)
             return cmd, bytes(1)
@@ -225,6 +234,30 @@ class BoardBackend(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'engine must be'):
             self.service.forward([9, -18, 15, 8], 3)
 
+    def test_a_training_started_with_the_board_buttons_reaches_the_page(self):
+        import time
+        before = self.service.status()['run_id']
+        time.sleep(0.5)                      # the watcher has seen the board's training count
+        self.chip.press_train(0x1234)
+        end = time.time() + 20
+        while time.time() < end and self.service.status()['phase'] != 'done':
+            time.sleep(0.05)
+        st = self.service.status()
+        self.assertEqual(st['phase'], 'done')
+        self.assertEqual((st['seed'], st['epochs']), (0x1234, 100))
+        self.assertEqual(st['net'], fp.train(0x1234, 100))
+        self.assertEqual(st['initial'], fp.initial_weights(0x1234))
+        self.assertGreater(st['run_id'], before)
+        self.assertEqual(len(st['history']), 101)
+        self.assertEqual(len(self.chip.words), 15)          # the 8-bit network was written to the matrix engines
+        self.assertEqual(self.service.forward([9, -18, 15, 8], 2)['cycles'], srv.nc.ENGINE_CYCLES[2][0])
+
+    def test_pc_trainings_get_their_own_run_id(self):
+        self.service.start(0xACE1, 20)
+        first = wait_for(self.service, 'done')['run_id']
+        self.service.start(0xACE1, 20)
+        self.assertGreater(wait_for(self.service, 'done')['run_id'], first)
+
     def test_a_bitstream_without_the_engines_still_works(self):
         real_call = self.chip.call
 
@@ -245,7 +278,7 @@ class BoardBackend(unittest.TestCase):
         self.assertTrue(got['available'])
         self.assertEqual((got['tenths'], got['selected'], got['engine'], got['run_seq']), ([59, 28, 43, -2], 3, 2, 7))
         self.assertEqual((got['decision'], got['cycles'], got['engine_used']), (1, 18, 1))
-        self.assertEqual(host.PAYLOAD_LENGTH[host.CMD_PANEL], 11)
+        self.assertEqual(host.PAYLOAD_LENGTH[host.CMD_PANEL], 16)
 
     def test_a_chip_that_disagrees_is_reported(self):
         real_call = self.chip.call

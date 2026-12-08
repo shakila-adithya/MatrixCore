@@ -12,11 +12,10 @@
 // See trainer_controller.v for the packet format.
 //
 // The board is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement, BTNU/BTND
-// change it, BTNC classifies (SW15 up: trains, SW[7:4] x 25 epochs), SW[1:0] pick the matrix
-// engine, SW13 classifies on the 8-bit matrix engines, SW14 shows the species number. The PC and the
-// buttons share the chip through trainer_arbiter and core_arbiter.
-// LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
-// LED[7:6] engine used, LED[15:8] training progress.
+// change it, BTNC classifies (SW15 up: trains), every flip of SW0 picks the next matrix engine.
+// After training, Play runs on the matrix engines once the PC has loaded the 8-bit weights.
+// The PC and the buttons share the chip through trainer_arbiter and core_arbiter.
+// LED[2:0] show the species (0, 1, 2); the 7-segment display shows the flower and the answer.
 // Same pins as inference_top, so the same constraints file is used.
 module training_top #(
     parameter CLK_HZ = 100000000,
@@ -78,7 +77,7 @@ module training_top #(
     wire [31:0]  panel_x;
     wire [1:0]   panel_engine;
     wire         panel_use_engines, panel_run;
-    wire [87:0]  panel_state;
+    wire [127:0] panel_state;
     wire [15:0]  epochs_total;
     wire         training_active;
     wire [2:0]   ctl_status;     // {error, success, busy}
@@ -180,9 +179,7 @@ module training_top #(
         .use_engines(panel_use_engines),
         .result_valid(shown_valid), .result_decision(shown_decision),
         .result_has_cycles(nn_done_raw), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
-        .train_busy(training_active), .train_done(train_finished),
-        .epoch(epoch), .epochs_total(epochs_total), .engines_loaded(nn_loaded),
-        .busy(ctl_status[0] || core_busy || nn_busy), .error(ctl_status[2]), .success(ctl_status[1]),
+        .train_busy(training_active), .train_done(train_finished), .engines_loaded(nn_loaded),
         .state_out(panel_state),
         .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
     );
