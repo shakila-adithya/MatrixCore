@@ -3,22 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MatrixCore · How a neural network thinks</title>
+<title>MatrixCore · Should I take an umbrella?</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
     <div class="titleRow">
-      <h1>How a neural network thinks</h1>
+      <h1>Should I take an umbrella?</h1>
       <span id="badge" class="badge">computed in browser</span>
     </div>
-    <p>Four numbers go in and two scores come out. Each layer is a matrix multiplication, the same job MatrixCore does in hardware.</p>
+    <p>A tiny neural network scores two choices from four weather readings. Each layer is a matrix multiplication, the job MatrixCore does in hardware.</p>
   </header>
 
   <section class="stage">
     <div class="card diagram">
-      <svg id="net" viewBox="0 0 680 420" role="img" aria-label="Network with 4 inputs, 4 hidden neurons and 2 outputs"></svg>
+      <svg id="net" viewBox="0 0 760 420" role="img" aria-label="Network with 4 weather readings, 4 hidden neurons and 2 choices"></svg>
       <ul class="legend">
         <li><i class="swatch pos"></i>Boosts the next neuron</li>
         <li><i class="swatch neg"></i>Reduces it</li>
@@ -40,7 +40,7 @@
       <div class="equation">
         <div class="block"><span class="cap" id="capW">Weights</span><div id="matrix" class="grid w" aria-label="Weight matrix"></div></div>
         <span class="op">×</span>
-        <div class="block"><span class="cap" id="capX">Inputs</span><div id="vector" class="grid v" aria-label="Input values"></div></div>
+        <div class="block"><span class="cap" id="capX">Readings</span><div id="vector" class="grid v" aria-label="Input values"></div></div>
         <span class="op">=</span>
         <div class="block"><span class="cap" id="capZ">Result</span><div id="result" class="grid v" aria-label="Result values"></div></div>
       </div>
@@ -59,7 +59,7 @@
       </div>
     </div>
     <div class="group">
-      <span class="groupLabel">Input values <em>(drag to change)</em></span>
+      <span class="groupLabel">Today's weather <em>(0 = a typical day)</em></span>
       <div id="inputs" class="inputs"></div>
     </div>
   </section>

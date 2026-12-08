@@ -15,8 +15,8 @@ import matrixcore_host as mc  # noqa: E402
 WEB = Path(__file__).resolve().parent.parent / 'web'
 
 # Same weights as web/app.js, padded to the 4x4 size the engine works on.
-W1 = [[2, -1, 0, 1], [-1, 2, 1, 0], [0, 1, -2, 2], [1, 0, 1, -1]]
-W2 = [[1, -1, 2, 0], [-1, 2, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0]]
+W1 = [[2, 1, 0, 0], [0, 2, -1, 0], [1, 0, 0, 2], [-2, -1, 1, 0]]
+W2 = [[2, 1, 1, -2], [-2, -1, -1, 2], [0, 0, 0, 0], [0, 0, 0, 0]]
 
 
 def layer(port, weights, vec):

@@ -38,7 +38,7 @@ This uses the CPU reference and needs only Python's standard library. To try dif
 
 ## Neural network demo
 
-[web/](web/) holds an animated page showing a tiny network (4 inputs, 4 hidden neurons with ReLU, 2 outputs). Each layer is one 4×4 matrix multiplication, the job MatrixCore does. Open `web/index.html` directly to compute in the browser. To compute each layer with the Python host instead, run:
+[web/](web/) holds an animated page, "Should I take an umbrella?", showing a tiny network (4 weather readings, 4 hidden neurons with ReLU, 2 choices). Each layer is one 4×4 matrix multiplication, the job MatrixCore does. Open `web/index.html` directly to compute in the browser. To compute each layer with the Python host instead, run:
 
 ```bash
 python software/nn_server.py              # CPU reference
