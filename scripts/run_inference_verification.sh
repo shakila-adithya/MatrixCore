@@ -27,7 +27,7 @@ run_test tb_inference_uart \
 run_test tb_inference_uart_engines \
     "ALL ENGINE-SELECT UART TESTS PASSED: 35 requests answered"
 
-run_test tb_board_panel     "ALL BOARD PANEL TESTS PASSED: 50 exact checks"
+run_test tb_board_panel     "ALL BOARD PANEL TESTS PASSED: 54 exact checks"
 
 run_test tb_new_sample_demo \
     "NEW SAMPLE DEMO PASSED: the board says versicolor, same as the Python model"

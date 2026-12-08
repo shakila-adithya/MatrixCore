@@ -271,7 +271,7 @@ module tb_inference_uart_engines;
         if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play should give one answer, counter %0d -> %0d", seq0, p_seq);
         if (p_cycles !== 16'd18 || p_engine_used !== 8'd1) $fatal(1, "panel: parallel run should take 18 clocks, got %0d on engine %0d", p_cycles, p_engine_used);
         panel_class = p_flags[1:0];
-        if (led_all[2:0] !== (3'b001 << panel_class)) $fatal(1, "panel: species LED %b for class %0d", led_all[2:0], panel_class);
+        if (led_all !== 16'd0) $fatal(1, "panel: the LEDs are not used, got %b", led_all);
         send_request(1, dut.panel_x, 1'b0);
         wait (received == 39);
         repeat (50) @(negedge clk);

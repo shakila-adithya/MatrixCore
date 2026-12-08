@@ -58,7 +58,7 @@ module board_panel #(
     output wire [6:0]   seg_n,
     output wire         dp_n,
     output wire [7:0]   an_n,
-    output reg  [15:0]  led
+    output wire [15:0]  led
 );
 
     // ---- character codes (same as seven_seg_driver) ----
@@ -238,6 +238,6 @@ module board_panel #(
     );
 
     // ---- LEDs: not used ----
-    always @* led = 16'd0;
+    assign led = 16'd0;
 
 endmodule

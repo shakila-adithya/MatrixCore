@@ -357,7 +357,7 @@ module tb_training_uart;
             get_response(CMD_CLASSIFY, 13);
             uart_class = observed[3 + 12];
             if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel class %0d, PC gets %0d", p_flags[1:0], uart_class);
-            if (led_all !== (16'd1 << p_flags[1:0])) $fatal(1, "panel: only the species LED may be lit, got %b", led_all);
+            if (led_all !== 16'd0) $fatal(1, "panel: the LEDs are not used, got %b", led_all);
             done_with_response();
             checks = checks + 1;
 
