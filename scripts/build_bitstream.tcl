@@ -1,13 +1,13 @@
 # Build the bitstream for a project made by create_project.tcl.
 #
 #   vivado -mode batch -source scripts/build_bitstream.tcl -tclargs <project folder name>
-#   e.g.   vivado -mode batch -source scripts/build_bitstream.tcl -tclargs inference_systolic
+#   e.g.   vivado -mode batch -source scripts/build_bitstream.tcl -tclargs inference_all
 #
-# Folder names: inference_sequential, inference_parallel, inference_systolic, training.
+# Folder names: inference_all, inference_sequential, inference_parallel, inference_systolic, training.
 # Runs synthesis, implementation and bitstream generation, writes reports next to the
 # project and copies the finished file to build/<folder name>/<top>.bit.
 set root [file normalize [file join [file dirname [info script]] ..]]
-if {![info exists argv] || [llength $argv] < 1} {error "Give the project folder name, e.g. inference_systolic"}
+if {![info exists argv] || [llength $argv] < 1} {error "Give the project folder name, e.g. inference_all"}
 set name [lindex $argv 0]
 set dir [file join $root build $name]
 if {![file exists [file join $dir MatrixCore.xpr]]} {error "No project in $dir. Run create_project.tcl first."}

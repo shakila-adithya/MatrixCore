@@ -379,11 +379,12 @@
 
   // ---- Optional check against the Python server (CPU or FPGA) ------------
   let checkId = 0;
+  const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
     const mine = ++checkId;
     const badge = $("badge");
     try {
-      const r = await fetch("/forward", { method: "POST", body: JSON.stringify({ x }) });
+      const r = await fetch("/forward", { method: "POST", body: JSON.stringify({ x, engine: ENGINE_NUMBER[engineMode] }) });
       const d = await r.json();
       if (mine !== checkId) return;
       if (d.error) throw new Error(d.error);
@@ -395,6 +396,10 @@
       const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
       badge.textContent = `computed on ${where} Â· ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
+      if (d.cycles !== undefined) {
+        $("cycles").textContent = `${d.cycles} clock cycles, counted on the board`;
+        $("cycles").title = `Whole run, start to answer. Layer 1: ${d.cycles_l1}, layer 2: ${d.cycles_l2} (one 4×4 product takes ${ENGINES[engineMode].cycles}, plus 2 clocks of start and done per layer).`;
+      }
     } catch (e) {
       if (mine !== checkId) return;
       badge.textContent = "computed in browser";
@@ -407,10 +412,11 @@
   function setEngine(mode) {
     engineMode = mode;
     engineButtons.forEach(b => b.classList.toggle("sel", b.dataset.mode === mode));
-    $("cycles").textContent = `${ENGINES[mode].cycles} clock cycles per layer`;
+    $("cycles").textContent = `${ENGINES[mode].cycles} clock cycles per 4×4 product`;
+    $("cycles").title = "From simulation. With the board connected this shows the count the board measured.";
   }
   engineButtons.forEach(b => {
-    b.onclick = () => { setEngine(b.dataset.mode); reset(); };
+    b.onclick = () => { setEngine(b.dataset.mode); reset(); checkBackend(); };
   });
   setEngine(engineMode);
 

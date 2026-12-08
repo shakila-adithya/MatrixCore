@@ -101,21 +101,29 @@ python software/inference/nn_server.py                       # demo page at http
 
 ```bash
 # create the project and build the bitstream (about 5-15 minutes)
-vivado -mode batch -source scripts/create_project.tcl -tclargs inference systolic
-vivado -mode batch -source scripts/build_bitstream.tcl -tclargs inference_systolic
+vivado -mode batch -source scripts/create_project.tcl -tclargs inference all
+vivado -mode batch -source scripts/build_bitstream.tcl -tclargs inference_all
 # program the board, then press the CPU RESET button once
-vivado -mode batch -source scripts/program_board.tcl -tclargs build/inference_systolic/inference_top.bit
+vivado -mode batch -source scripts/program_board.tcl -tclargs build/inference_all/inference_top.bit
 # find the serial port, install pyserial, send the new flower
 python -m pip install -r software/requirements.txt
 python software/inference/run_inference.py --list-ports
 python software/inference/run_inference.py --new-sample --port COM5
 ```
 
-The last command prints the measurements, the integer inputs, the CPU model's answer and the FPGA's answer. A good run ends with `PASS: FPGA result matches CPU model`. Use `sequential` or `parallel` instead of `systolic` to try another engine (the project and bitstream folder names follow, e.g. `inference_parallel`). `build_bitstream.tcl` prints the worst negative slack; it must be 0 or positive.
+The last command prints the measurements, the integer inputs, the CPU model's answer and the FPGA's answer. A good run ends with `PASS: FPGA result matches CPU model`. `all` builds the three matrix engines into one bitstream, so you never rebuild to compare them. To build just one engine use `sequential`, `parallel` or `systolic` instead (folders follow, e.g. `inference_parallel`). `build_bitstream.tcl` prints the worst negative slack; it must be 0 or positive.
 
 LEDs: `LED[0]` busy, `LED[1]` last request succeeded, `LED[2]` last request failed. If the host times out: check the COM port, that the bitstream is programmed, and that you pressed CPU RESET.
 
-The demo page has an **Engine** switch (Sequential, Parallel, Systolic) that changes how the multiplication is animated and shows that engine's cycle count per layer: 96, 6 and 12. It is a visual explanation only, and it does not change what the board runs. When the server runs with `--port COM5`, a badge next to the title shows "computed on FPGA (full network)" and whether the numbers match the browser's own calculation.
+**All three engines on the board, with real clock cycles.** The default bitstream (`inference all`) holds the sequential, parallel and systolic engines. A second request type, `A5 6C | engine | x0..x3 | xor`, picks one and the board answers with the usual result plus a hardware counter: clock cycles of the whole run and of each layer. The old request (`A5 6B ...`) still works and runs the systolic engine.
+
+```bash
+python software/inference/run_inference.py --new-sample --port COM5 --engine all
+```
+
+prints one line per engine. The numbers to expect, which the testbench checks in simulation: one 4x4 product takes 96 / 6 / 12 clocks (sequential / parallel / systolic); with 2 clocks of start and done per layer a layer counts 98 / 8 / 14, and the whole run 198 / 18 / 30 clocks (1.98 / 0.18 / 0.30 microseconds at 100 MHz). If the board shows different numbers, that is a real finding. The UART round trip (about 3 ms at 115200 baud) is far longer than the compute, so it is not what is being compared.
+
+The demo page's **Engine** switch (Sequential, Parallel, Systolic) changes how the multiplication is animated. With the server started as `nn_server.py --port COM5` it also asks the board to run that engine, and the label next to the switch shows the cycles the board counted. Without a board it shows the simulated per-product numbers (96, 6, 12). A bitstream built with a single engine does not understand the engine request, so use `all` for this. A badge next to the title shows whether the board's numbers match the browser's own calculation.
 
 ## Mode B: the FPGA trains the network itself
 

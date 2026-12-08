@@ -1,6 +1,6 @@
 # Program the Nexys A7 over USB (JTAG) with a bitstream.
 #
-#   vivado -mode batch -source scripts/program_board.tcl -tclargs build/inference_systolic/inference_top.bit
+#   vivado -mode batch -source scripts/program_board.tcl -tclargs build/inference_all/inference_top.bit
 #
 # Then press the board's CPU RESET button once.
 if {![info exists argv] || [llength $argv] < 1} {error "Give the .bit file"}

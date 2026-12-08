@@ -12,8 +12,21 @@
 //   payload byte  28      predicted class (0, 1 or 2)
 //   xor            XOR of the 29 payload bytes
 //
+// Request with engine choice and cycle counts (7 bytes + 1):   A5 6C | engine x0 x1 x2 x3 | xor
+//   engine  0 sequential, 1 parallel, 2 systolic (anything else is an error)
+//   xor     XOR of the engine byte and the four input bytes
+// Response (39 bytes):  6C A5 | payload (36 bytes) | xor
+//   payload bytes  0..28   the same as above
+//   payload byte  29       engine that ran
+//   payload bytes 30..31   clock cycles of the whole run, unsigned 16-bit little-endian
+//   payload bytes 32..33   clock cycles of the layer 1 matrix product
+//   payload bytes 34..35   clock cycles of the layer 2 matrix product
+//   xor            XOR of the 36 payload bytes
+// The cycle counts are counted by the hardware (see nn_inference_core).
+//
 // Bad input is dropped and flagged on the error LED:
 //   - a wrong checksum
+//   - an engine number above 2
 //   - a UART framing error
 //   - a pause longer than CLK_HZ/10 clock cycles (0.1 s) inside a request
 // After any of these the controller goes back to waiting for a header.
@@ -36,6 +49,11 @@ module nn_packet_controller #(
     // Inference core
     output reg          core_start,
     output wire [31:0]  core_inputs,
+    output reg  [1:0]   core_engine,
+    input  wire [1:0]   core_engine_used,
+    input  wire [15:0]  core_cycles_total,
+    input  wire [15:0]  core_cycles_l1,
+    input  wire [15:0]  core_cycles_l2,
     input  wire         core_done,
     input  wire [127:0] core_hidden_raw,
     input  wire [95:0]  core_scores,
@@ -49,14 +67,17 @@ module nn_packet_controller #(
     // Protocol constants
     // ------------------------------------------------------------------
     localparam [7:0] REQUEST_HEADER_0  = 8'hA5;
-    localparam [7:0] REQUEST_HEADER_1  = 8'h6B;
+    localparam [7:0] REQUEST_HEADER_1  = 8'h6B;   // classic request
+    localparam [7:0] REQUEST_HEADER_2  = 8'h6C;   // request with engine choice, answered with cycle counts
     localparam [7:0] RESPONSE_HEADER_0 = 8'h6B;
+    localparam [7:0] RESPONSE_HEADER_2 = 8'h6C;
     localparam [7:0] RESPONSE_HEADER_1 = 8'hA5;
 
     localparam INPUT_BYTES      = 4;
-    localparam PAYLOAD_BYTES    = 29;                  // 16 + 12 + 1
-    localparam RESPONSE_BYTES   = PAYLOAD_BYTES + 3;   // headers + checksum
-    localparam LAST_BYTE_INDEX  = RESPONSE_BYTES - 1;  // the checksum byte
+    localparam PAYLOAD_BYTES    = 36;                  // 16 + 12 + 1, then engine and cycles
+    localparam CLASSIC_PAYLOAD  = 29;
+    localparam CLASSIC_LAST     = CLASSIC_PAYLOAD + 2;      // index of the checksum byte
+    localparam EXTENDED_LAST    = PAYLOAD_BYTES + 2;
 
     localparam TIMEOUT_CYCLES = CLK_HZ / 10;
 
@@ -64,17 +85,20 @@ module nn_packet_controller #(
     // State machine
     // ------------------------------------------------------------------
     localparam WAIT_HEADER_0 = 3'd0;  // looking for A5
-    localparam WAIT_HEADER_1 = 3'd1;  // looking for 6B
+    localparam WAIT_HEADER_1 = 3'd1;  // looking for 6B or 6C
     localparam LOAD_INPUTS   = 3'd2;  // receiving the 4 input bytes
     localparam CHECK_SUM     = 3'd3;  // receiving the checksum byte
     localparam WAIT_CORE     = 3'd4;  // the network is running
     localparam SEND_BYTE     = 3'd5;  // hand the next response byte to the UART
     localparam TX_ACCEPT     = 3'd6;  // wait until the UART has taken it
     localparam TX_FINISH     = 3'd7;  // wait until the UART has sent it
+    // An extended request has one more state, the engine byte, which comes before the inputs.
+    localparam GET_ENGINE    = 4'd8;
 
-    reg [2:0]  state;
+    reg [3:0]  state;
+    reg        extended;
     reg [1:0]  load_index;
-    reg [4:0]  send_index;
+    reg [5:0]  send_index;
     reg [31:0] input_buffer;
     reg [7:0]  request_xor;
     reg [7:0]  response_xor;
@@ -88,6 +112,7 @@ module nn_packet_controller #(
 
     assign core_inputs = input_buffer;
     assign status      = {error, success, (state != WAIT_HEADER_0 && state != WAIT_HEADER_1)};
+    wire [5:0] last_index = extended ? EXTENDED_LAST : CLASSIC_LAST;
 
     // Response byte number n (0 = first header byte).
     wire [7:0] payload_byte = payload[8*(send_index-2) +: 8];
@@ -95,8 +120,10 @@ module nn_packet_controller #(
     always @(posedge clk) begin
         if (reset) begin
             state        <= WAIT_HEADER_0;
+            extended     <= 1'b0;
+            core_engine  <= 2'd2;
             load_index   <= 2'd0;
-            send_index   <= 5'd0;
+            send_index   <= 6'd0;
             input_buffer <= 32'd0;
             request_xor  <= 8'd0;
             response_xor <= 8'd0;
@@ -112,7 +139,7 @@ module nn_packet_controller #(
             core_start <= 1'b0;
 
             // Time spent waiting for the next byte of a request.
-            if (state == LOAD_INPUTS || state == CHECK_SUM) begin
+            if (state == GET_ENGINE || state == LOAD_INPUTS || state == CHECK_SUM) begin
                 if (rx_valid)
                     idle_count <= 32'd0;
                 else
@@ -121,10 +148,10 @@ module nn_packet_controller #(
                 idle_count <= 32'd0;
             end
 
-            if ((state == WAIT_HEADER_1 || state == LOAD_INPUTS || state == CHECK_SUM) && rx_error) begin
+            if ((state == WAIT_HEADER_1 || state == GET_ENGINE || state == LOAD_INPUTS || state == CHECK_SUM) && rx_error) begin
                 state <= WAIT_HEADER_0;
                 error <= 1'b1;
-            end else if ((state == LOAD_INPUTS || state == CHECK_SUM) && idle_count >= TIMEOUT_CYCLES) begin
+            end else if ((state == GET_ENGINE || state == LOAD_INPUTS || state == CHECK_SUM) && idle_count >= TIMEOUT_CYCLES) begin
                 state <= WAIT_HEADER_0;
                 error <= 1'b1;
             end else begin
@@ -136,14 +163,29 @@ module nn_packet_controller #(
 
                     WAIT_HEADER_1: begin
                         if (rx_valid) begin
-                            if (rx_data == REQUEST_HEADER_1) begin
+                            if (rx_data == REQUEST_HEADER_1 || rx_data == REQUEST_HEADER_2) begin
                                 load_index  <= 2'd0;
                                 request_xor <= 8'd0;
                                 success     <= 1'b0;
                                 error       <= 1'b0;
-                                state       <= LOAD_INPUTS;
+                                extended    <= (rx_data == REQUEST_HEADER_2);
+                                core_engine <= 2'd2;   // the classic request runs the systolic engine
+                                state       <= (rx_data == REQUEST_HEADER_2) ? GET_ENGINE : LOAD_INPUTS;
                             end else if (rx_data != REQUEST_HEADER_0) begin
                                 state <= WAIT_HEADER_0;
+                            end
+                        end
+                    end
+
+                    GET_ENGINE: begin
+                        if (rx_valid) begin
+                            if (rx_data > 8'd2) begin
+                                error <= 1'b1;
+                                state <= WAIT_HEADER_0;
+                            end else begin
+                                core_engine <= rx_data[1:0];
+                                request_xor <= rx_data;
+                                state       <= LOAD_INPUTS;
                             end
                         end
                     end
@@ -173,7 +215,9 @@ module nn_packet_controller #(
 
                     WAIT_CORE: begin
                         if (core_done) begin
-                            payload      <= {6'd0, core_decision, core_scores, core_hidden_raw};
+                            payload      <= {core_cycles_l2, core_cycles_l1, core_cycles_total,
+                                             6'd0, core_engine_used,
+                                             6'd0, core_decision, core_scores, core_hidden_raw};
                             send_index   <= 5'd0;
                             response_xor <= 8'd0;
                             state        <= SEND_BYTE;
@@ -183,10 +227,10 @@ module nn_packet_controller #(
                     SEND_BYTE: begin
                         if (!tx_busy) begin
                             if (send_index == 0) begin
-                                tx_data <= RESPONSE_HEADER_0;
+                                tx_data <= extended ? RESPONSE_HEADER_2 : RESPONSE_HEADER_0;
                             end else if (send_index == 1) begin
                                 tx_data <= RESPONSE_HEADER_1;
-                            end else if (send_index == LAST_BYTE_INDEX) begin
+                            end else if (send_index == last_index) begin
                                 tx_data <= response_xor;
                             end else begin
                                 tx_data      <= payload_byte;
@@ -204,7 +248,7 @@ module nn_packet_controller #(
 
                     TX_FINISH: begin
                         if (!tx_busy) begin
-                            if (send_index == LAST_BYTE_INDEX) begin
+                            if (send_index == last_index) begin
                                 success <= 1'b1;
                                 state   <= WAIT_HEADER_0;
                             end else begin

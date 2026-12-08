@@ -17,19 +17,30 @@ WEB = Path(__file__).resolve().parent.parent.parent / 'web'
 COMPARED = ('hidden', 'scores', 'decision')
 
 
-def forward(port, x):
+def forward(port, x, engine=None, transact=None):
+    """Run one flower. engine 0, 1 or 2 asks the board for that engine and its cycle counts
+    (the board needs the all-engines bitstream); without a board the counts are not available."""
+    if engine is not None and engine not in (0, 1, 2):
+        raise ValueError('engine must be 0, 1 or 2')
     expected = nc.reference(x)
     result = expected
+    out = {}
     if port:
-        result, _ = nc.transact(port, x)
+        result, _ = (transact or nc.transact)(port, x, engine=engine)
         if any(result[k] != expected[k] for k in COMPARED):
             raise RuntimeError('FPGA result differs from CPU model')
-    return {
+        if engine is not None:
+            if result['engine'] != engine:
+                raise RuntimeError('the board ran a different engine than asked')
+            out.update(engine=engine, cycles=result['cycles'],
+                       cycles_l1=result['cycles_l1'], cycles_l2=result['cycles_l2'])
+    out.update({
         'h': result['hidden'],
         'y': result['scores'],
         'decision': result['decision'],
         'backend': 'fpga' if port else 'cpu',
-    }
+    })
+    return out
 
 
 def make_handler(port):
@@ -53,7 +64,8 @@ def make_handler(port):
                 return self.send_error(404)
             try:
                 n = int(self.headers.get('Content-Length', 0))
-                out = forward(port, json.loads(self.rfile.read(n))['x'])
+                data = json.loads(self.rfile.read(n))
+                out = forward(port, data['x'], data.get('engine'))
                 body, code = json.dumps(out).encode(), 200
             except Exception as e:  # report the reason to the page
                 body, code = json.dumps({'error': str(e)}).encode(), 400

@@ -19,9 +19,13 @@ run_test tb_bias_shift \
 
 run_test tb_nn_inference_core \
     "ALL NN INFERENCE CORE TESTS PASSED: 3 engines x 460 vectors"
+grep -Fxq "ONE CORE WITH ALL THREE ENGINES: 1437 runs, results and cycle counts as expected" "$LOG/tb_nn_inference_core.log"
 
 run_test tb_inference_uart \
     "ALL INFERENCE UART TESTS PASSED: 17 requests answered"
+
+run_test tb_inference_uart_engines \
+    "ALL ENGINE-SELECT UART TESTS PASSED: 22 requests answered"
 
 run_test tb_new_sample_demo \
     "NEW SAMPLE DEMO PASSED: the board says versicolor, same as the Python model"
@@ -32,6 +36,6 @@ grep -q "^OK" "$LOG/python_run_inference.log"
 
 echo "========================================"
 echo "ALL INFERENCE (MODE A) TESTS PASSED"
-echo "RTL suites: 5/5, generated files and Python tests: PASS"
+echo "RTL suites: 6/6, generated files and Python tests: PASS"
 echo "Logs: $LOG"
 echo "========================================"

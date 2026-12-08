@@ -3,19 +3,21 @@
 #
 #   mode    inference  Mode A: the pretrained network (default)
 #           training   Mode B: the network that trains itself on the chip
-#   engine  sequential | parallel | systolic   (matrix engine of Mode A; default systolic)
+#   engine  all | sequential | parallel | systolic   (matrix engine of Mode A; default all)
+#           all = the three engines in one bitstream, chosen per request by the PC, with the
+#           clock cycles counted by the hardware. The other three build just that one engine.
 #
-# Example: vivado -mode batch -source scripts/create_project.tcl -tclargs inference systolic
+# Example: vivado -mode batch -source scripts/create_project.tcl -tclargs inference all
 set root [file normalize [file join [file dirname [info script]] ..]]
-set engines [dict create sequential 0 parallel 1 systolic 2]
+set engines [dict create sequential 0 parallel 1 systolic 2 all 3]
 set tops [dict create inference inference_top training training_top]
 set mode inference
-set arch systolic
+set arch all
 set args {}
 if {[info exists argv]} {set args $argv}
 foreach a $args {
     if {[dict exists $tops $a]} {set mode $a} elseif {[dict exists $engines $a]} {set arch $a} else {
-        error "Unknown argument '$a'. Use inference|training and sequential|parallel|systolic"
+        error "Unknown argument '$a'. Use inference|training and all|sequential|parallel|systolic"
     }
 }
 set name $mode

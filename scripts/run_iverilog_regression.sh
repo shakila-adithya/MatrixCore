@@ -50,6 +50,6 @@ bash scripts/run_training_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "Matrix and UART suites: 5/5, inference suites: 5/5, training suites: 2/2"
+echo "Matrix and UART suites: 5/5, inference suites: 6/6, training suites: 2/2"
 echo "Logs: $LOG"
 echo "========================================"

@@ -127,5 +127,75 @@ class Packets(unittest.TestCase):
             nc.decode(b'\x00\x00' + good[2:])
 
 
+def fake_response_with_cycles(r, engine, cycles):
+    payload = struct.pack('<4i3iBBHHH', *r['hidden'], *r['scores'], r['decision'], engine, *cycles)
+    return nc.RESPONSE_HEADER_2 + payload + bytes([nc.checksum(payload)])
+
+
+class EngineChoice(unittest.TestCase):
+    def test_request_layout(self):
+        pkt = nc.request_with_engine(1, [3, 2, -1, 1])
+        self.assertEqual(pkt, bytes([0xA5, 0x6C, 1, 3, 2, 0xFF, 1, 1 ^ 3 ^ 2 ^ 0xFF ^ 1]))
+        self.assertEqual(len(pkt), 8)
+
+    def test_bad_engine_is_refused(self):
+        for bad in (-1, 3, 'systolic'):
+            with self.assertRaises(ValueError):
+                nc.request_with_engine(bad, [0, 0, 0, 0])
+
+    def test_decode_round_trip(self):
+        r = nc.reference([10, -20, 30, -40])
+        pkt = fake_response_with_cycles(r, 2, nc.ENGINE_CYCLES[2])
+        self.assertEqual(len(pkt), nc.RESPONSE_LENGTH_2)
+        got = nc.decode_with_cycles(pkt)
+        self.assertEqual((got['engine'], got['cycles'], got['cycles_l1'], got['cycles_l2']), (2, 30, 14, 14))
+        self.assertEqual(got['scores'], r['scores'])
+
+    def test_decode_rejects_corruption(self):
+        good = fake_response_with_cycles(nc.reference([1, 2, 3, 4]), 0, nc.ENGINE_CYCLES[0])
+        for bad in (good[:-1], good[:-1] + bytes([good[-1] ^ 1]), nc.RESPONSE_HEADER + good[2:]):
+            with self.assertRaises(ValueError):
+                nc.decode_with_cycles(bad)
+
+    def test_cycle_table_follows_the_engine_speeds(self):
+        # one 4x4 product: 96 / 6 / 12 clocks, + 2 per layer; total = two layers + 2 clocks of glue
+        for engine, product in enumerate((96, 6, 12)):
+            total, l1, l2 = nc.ENGINE_CYCLES[engine]
+            self.assertEqual((l1, l2, total), (product + 2, product + 2, 2 * (product + 2) + 2))
+
+
+class ServerEngineChoice(unittest.TestCase):
+    """nn_server.forward with a simulated board (no serial port needed)."""
+    @staticmethod
+    def board(port, x, engine=None):
+        r = nc.reference(x)
+        if engine is not None:
+            total, l1, l2 = nc.ENGINE_CYCLES[engine]
+            r = dict(r, engine=engine, cycles=total, cycles_l1=l1, cycles_l2=l2)
+        return r, 0.0
+
+    def test_cycles_come_back_for_the_chosen_engine(self):
+        import nn_server
+        x = nc.quantize_features(nc.NEW_SAMPLE)
+        for engine in (0, 1, 2):
+            out = nn_server.forward('COM1', x, engine, self.board)
+            self.assertEqual((out['engine'], out['cycles']), (engine, nc.ENGINE_CYCLES[engine][0]))
+            self.assertEqual(out['y'], nc.reference(x)['scores'])
+
+    def test_no_board_no_cycles_and_bad_engine_refused(self):
+        import nn_server
+        x = nc.quantize_features(nc.NEW_SAMPLE)
+        self.assertNotIn('cycles', nn_server.forward(None, x, 1))
+        with self.assertRaises(ValueError):
+            nn_server.forward(None, x, 5)
+
+    def test_wrong_engine_answer_is_caught(self):
+        import nn_server
+        x = nc.quantize_features(nc.NEW_SAMPLE)
+        liar = lambda port, x, engine=None: (dict(nc.reference(x), engine=0, cycles=1, cycles_l1=1, cycles_l2=1), 0)
+        with self.assertRaises(RuntimeError):
+            nn_server.forward('COM1', x, 2, liar)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

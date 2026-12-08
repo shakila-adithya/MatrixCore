@@ -9,12 +9,13 @@
 // hidden values, the three scores and the predicted species. See nn_packet_controller.v
 // for the packet format.
 //
-// ENGINE picks the matrix architecture: 0 sequential, 1 parallel, 2 systolic.
+// ENGINE picks the matrix architecture: 0 sequential, 1 parallel, 2 systolic, or 3 for all
+// three in one bitstream (the PC then chooses per request and gets the cycle counts back).
 // LED[0] busy, LED[1] last request succeeded, LED[2] last request failed.
 module inference_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200,
-    parameter ENGINE = 2
+    parameter ENGINE = 3
 ) (
     input  wire       CLK100MHZ,
     input  wire       CPU_RESETN,   // active low
@@ -61,10 +62,15 @@ module inference_top #(
     wire [127:0] core_hidden_raw;
     wire [95:0]  core_scores;
     wire [1:0]   core_decision;
+    wire [1:0]   core_engine;
+    wire [1:0]   core_engine_used;
+    wire [15:0]  core_cycles_total, core_cycles_l1, core_cycles_l2;
 
     nn_inference_core #(.ENGINE(ENGINE)) network (
         .clk(clk), .reset(reset),
-        .start(core_start), .inputs(core_inputs),
+        .start(core_start), .inputs(core_inputs), .engine_select(core_engine),
+        .engine_used(core_engine_used),
+        .cycles_total(core_cycles_total), .cycles_l1(core_cycles_l1), .cycles_l2(core_cycles_l2),
         .busy(core_busy), .done(core_done),
         .hidden_raw(core_hidden_raw), .scores(core_scores), .decision(core_decision)
     );
@@ -74,6 +80,9 @@ module inference_top #(
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
         .tx_busy(tx_busy), .tx_start(tx_start), .tx_data(tx_data),
         .core_start(core_start), .core_inputs(core_inputs), .core_done(core_done),
+        .core_engine(core_engine), .core_engine_used(core_engine_used),
+        .core_cycles_total(core_cycles_total), .core_cycles_l1(core_cycles_l1),
+        .core_cycles_l2(core_cycles_l2),
         .core_hidden_raw(core_hidden_raw), .core_scores(core_scores),
         .core_decision(core_decision),
         .status(LED)

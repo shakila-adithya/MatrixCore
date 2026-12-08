@@ -17,6 +17,13 @@
 //   scores      3 x signed 32 bit, element i at [32*i +: 32]
 //   decision    index of the highest score (ties go to the lowest index)
 //
+// ENGINE 0, 1, 2 builds one engine (sequential, parallel, systolic). ENGINE 3 builds all
+// three; engine_select (0..2, read when start is pulsed) then picks which one runs this time.
+// engine_used says which engine ran. cycles_* count the clock cycles of the last run:
+//   cycles_l1 / cycles_l2  engine start to engine done, for layer 1 and layer 2
+//   cycles_total           the whole run, start to done
+// They hold until the next run and are counted by the hardware, not estimated.
+//
 // Pulse start for one cycle while idle. done pulses for one cycle when the outputs are valid,
 // and the outputs then hold until the next run.
 module nn_inference_core #(
@@ -26,7 +33,12 @@ module nn_inference_core #(
     input  wire         reset,
     input  wire         start,
     input  wire [31:0]  inputs,
+    input  wire [1:0]   engine_select,
 
+    output wire [1:0]   engine_used,
+    output reg  [15:0]  cycles_total,
+    output reg  [15:0]  cycles_l1,
+    output reg  [15:0]  cycles_l2,
     output wire         busy,
     output reg          done,
     output wire [127:0] hidden_raw,
@@ -87,16 +99,36 @@ module nn_inference_core #(
     wire         engine_busy;
     wire         engine_done;
 
-    matrix_engine #(.N(4), .ENGINE(ENGINE)) engine (
-        .clk(clk),
-        .reset(reset),
-        .start(engine_start),
-        .matrix_a(engine_a),
-        .matrix_b(engine_b),
-        .matrix_c(engine_c),
-        .busy(engine_busy),
-        .done(engine_done)
-    );
+    reg  [1:0]   chosen;       // engine of the run in progress
+
+    generate
+        if (ENGINE == 3) begin : ALL_ENGINES
+            wire [3*512-1:0] c_all;
+            wire [2:0]       done_all;
+            wire [2:0]       busy_all;
+            genvar e;
+            for (e = 0; e < 3; e = e + 1) begin : ENGINE_COPY
+                matrix_engine #(.N(4), .ENGINE(e)) engine (
+                    .clk(clk), .reset(reset),
+                    .start(engine_start && chosen == e),
+                    .matrix_a(engine_a), .matrix_b(engine_b),
+                    .matrix_c(c_all[512*e +: 512]),
+                    .busy(busy_all[e]), .done(done_all[e])
+                );
+            end
+            assign engine_c    = c_all[512*chosen +: 512];
+            assign engine_done = done_all[chosen];
+            assign engine_busy = busy_all[chosen];
+        end else begin : ONE_ENGINE
+            matrix_engine #(.N(4), .ENGINE(ENGINE)) engine (
+                .clk(clk), .reset(reset), .start(engine_start),
+                .matrix_a(engine_a), .matrix_b(engine_b),
+                .matrix_c(engine_c), .busy(engine_busy), .done(engine_done)
+            );
+        end
+    endgenerate
+
+    assign engine_used = (ENGINE == 3) ? chosen : ENGINE;
 
     // ------------------------------------------------------------------
     // Between the layers: bias, shift, ReLU + clamp (one block per hidden neuron)
@@ -154,6 +186,8 @@ module nn_inference_core #(
     localparam FINISH   = 3'd6;  // raise done
 
     reg [2:0] state;
+    wire in_l1 = (state == RUN_L1) || (state == WAIT_L1);
+    wire in_l2 = (state == RUN_L2) || (state == WAIT_L2);
 
     assign busy         = (state != IDLE);
     assign engine_start = (state == RUN_L1) || (state == RUN_L2);
@@ -167,12 +201,27 @@ module nn_inference_core #(
             scores_reg   <= 96'd0;
             decision_reg <= 2'd0;
             done         <= 1'b0;
+            chosen       <= 2'd2;
+            cycles_total <= 16'd0;
+            cycles_l1    <= 16'd0;
+            cycles_l2    <= 16'd0;
         end else begin
             done <= 1'b0;
+
+            if (state != IDLE)
+                cycles_total <= cycles_total + 1'b1;
+            if (in_l1)
+                cycles_l1 <= cycles_l1 + 1'b1;
+            if (in_l2)
+                cycles_l2 <= cycles_l2 + 1'b1;
 
             case (state)
                 IDLE: begin
                     if (start) begin
+                        chosen       <= (engine_select > 2'd2) ? 2'd2 : engine_select;
+                        cycles_total <= 16'd0;
+                        cycles_l1    <= 16'd0;
+                        cycles_l2    <= 16'd0;
                         engine_a <= layer1_weights;
                         engine_b <= vector_to_column(inputs);
                         state    <= RUN_L1;
