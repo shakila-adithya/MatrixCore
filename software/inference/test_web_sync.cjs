@@ -2,7 +2,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { runInNewContext } = require("node:vm");
+const { createContext, runInContext, runInNewContext } = require("node:vm");
 
 const source = readFileSync(join(__dirname, "../../web/inference_sync.js"), "utf8");
 
@@ -148,4 +148,62 @@ test("reports rejected edits, reads fresh state, and never replays an edit", asy
   assert.equal(t.node("fpgaRun").disabled, true);
   assert.match(t.node("fpgaError").textContent, /revision changed/);
   assert.deepEqual(t.fields.map(field => field.value), [-128, 127, -1, 1]);
+});
+
+test("a new board result plays the full walkthrough without a Play click", async () => {
+  function element() {
+    return {
+      children: [], textContent: "", value: "1",
+      classList: { add() {}, remove() {}, toggle() {} },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; },
+      setAttribute() {},
+      querySelector() { return this.label ??= element(); },
+    };
+  }
+  const elements = new Map();
+  const getElementById = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const document = { getElementById, createElement: element, createElementNS: element,
+    querySelectorAll: () => [] };
+  let onState;
+  const window = { matrixCoreMode: { sync: true }, MatrixCoreSync: {
+    mount(options) { onState = options.onState; return { start() {} }; },
+  } };
+  let time = 0;
+  const context = createContext({ window, document, clearTimeout,
+    performance: { now: () => time },
+    requestAnimationFrame: frame => setImmediate(() => frame(time += 10000)),
+  });
+  for (const name of ["model.js", "app.js"]) {
+    runInContext(readFileSync(join(__dirname, "../../web", name), "utf8"), context);
+  }
+  const display = id => getElementById(id).textContent;
+  const state = board({ board_active: true, hidden: [36, 12, -1, 0] }).snapshot;
+  onState({ ...state, result_id: 0, result_present: false, result_current: false }, false, 1);
+  assert.equal(display("layerTitle"), "Ready");
+  onState(state, false, 1);
+  assert.equal(display("layerTitle"), "Layer 1: multiply");
+  assert.equal(display("play"), "Pause");
+  onState(state, false, 1);
+  for (let i = 0; i < 40 && display("play") === "Pause"; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(display("play"), "Play");
+  assert.equal(display("layerTitle"), "FPGA inference complete");
+  assert.match(display("say"), /Highest score wins: setosa/);
+  assert.match(display("say"), /4524/);
+  getElementById("reset").onclick();
+  onState(state, false, 1);
+  assert.equal(display("layerTitle"), "Ready");
+  onState({ ...state, result_id: 3, decision: 1, scores: [-12, 81, 23] }, false, 1);
+  assert.equal(display("play"), "Pause");
+  onState({ ...state, result_id: 3, result_current: false }, false, 1);
+  assert.equal(display("layerTitle"), "Ready");
+  onState(state, false, 2);
+  assert.equal(display("layerTitle"), "Ready");
+  onState(null, false, 2);
+  assert.equal(display("layerTitle"), "Ready");
 });

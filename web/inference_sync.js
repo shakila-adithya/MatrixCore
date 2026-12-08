@@ -55,7 +55,7 @@
         ? ERRORS[state.last_error] || `FPGA error ${state.last_error}` : "";
       renderText(find("fpgaError"), [message, view.error, boardError].filter(Boolean).join(" · "));
       runButton.disabled = !edit || waiting || state.engine > 2;
-      onState(state, edit);
+      onState(state, edit, view.generation);
     }
 
     async function read(path, body) {

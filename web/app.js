@@ -295,12 +295,12 @@
   }
 
   const stages = [
-    async id => {
+    async (id, boardResult) => {
       markStep(0);
       title("Layer 1: multiply");
       note(ENGINES[engineMode].note);
       acc1 = await multiplyLayer(0, x, id);
-      hid = acc1.map((a, i) => requant(a, i));
+      hid = boardResult ? boardResult.hidden : acc1.map((a, i) => requant(a, i));
     },
     async id => {
       markStep(1);
@@ -315,20 +315,21 @@
       await tween(700, t => hid.forEach((v, i) => { if (v < 0) showNode(1, i, v * (1 - t), SCALE.hidden); }), id);
       drawEquation({ W: W1, v: x, res: hid.map(relu), names: NAMES1H });
     },
-    async id => {
+    async (id, boardResult) => {
       markStep(2);
       title("Layer 2: multiply");
       note("Same engine again, with the layer 2 weights. Only 3 sums are needed, so the last row is zero padding.");
       acc2 = await multiplyLayer(1, hid.map(relu), id);
-      scores = acc2.map((a, j) => a + B2[j]);
-      decision = argmax(scores);
+      scores = boardResult ? boardResult.scores : acc2.map((a, j) => a + B2[j]);
+      decision = boardResult ? boardResult.decision : argmax(scores);
     },
-    async id => {
+    async (id, boardResult) => {
       markStep(3);
-      title("Result: the species");
-      say(`Add each bias to get the scores:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.` +
+      title(boardResult ? "FPGA inference complete" : "Result: the species");
+      say(`${boardResult ? "FPGA scores" : "Add each bias to get the scores"}:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.` +
           (chipAnswer === null ? "" : `\nThe chip's own answer: ${CLASSES[chipAnswer]}.`));
-      note(`Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
+      note(boardResult ? "The FPGA reported these scores." :
+        `Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
       drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], names: NAMES2S });
       await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
       nodes[2][decision].ring.setAttribute("opacity", 1);
@@ -341,19 +342,21 @@
   // ---- Controller --------------------------------------------------------
   let stage = 0;
   let busy = false;
+  let showingBoardResult = false;
 
   function setButtons() {
     $("play").textContent = busy ? (paused ? "Resume" : "Pause") : "Play";
     $("step").disabled = busy;
   }
 
-  async function runStages(untilEnd) {
+  async function runStages(untilEnd, boardResult = null) {
     const id = ++runId;
     busy = true; paused = false; setButtons();
     try {
       do {
         if (stage >= stages.length) break;
-        await stages[stage](id);
+        await stages[stage](id, boardResult);
+        if (id !== runId) return;
         stage++;
         if (untilEnd) await wait(350, id);
       } while (untilEnd && stage < stages.length);
@@ -365,6 +368,7 @@
   }
 
   function reset() {
+    showingBoardResult = false;
     chipAnswer = null;
     runId++; busy = false; paused = false; stage = 0;
     resetView();
@@ -520,15 +524,20 @@
   });
 
   if (options.mode?.sync) {
+    let observedResult = null;
     $("badge").textContent = "Browser walkthrough";
     $("measurementLabel").textContent = "PC measurement draft (cm)";
     sync = window.MatrixCoreSync.mount({
       panel: $("fpgaSync"),
       classes: CLASSES,
       pollMs: options.mode.poll_interval_ms,
-      onState(state, editable) {
+      onState(state, editable, generation) {
         for (const button of engineButtons) button.disabled = !editable;
         for (const element of [...sliders, ...presets]) element.disabled = !editable || state.engine > 2;
+        if (showingBoardResult && (!state?.board_active || !state.result_current)) reset();
+        const newResult = state && observedResult && observedResult.generation === generation &&
+          observedResult.id !== state.result_id;
+        observedResult = state ? { id: state.result_id, generation } : null;
         if (!state) return;
         const mode = Object.keys(ENGINE_NUMBER)[state.engine];
         engineButtons.forEach(button => button.classList.toggle("sel", button.dataset.mode === mode));
@@ -537,6 +546,11 @@
           x = state.inputs.slice();
           if (mode) setEngine(mode);
           reset();
+        }
+        if (newResult && state.board_active && state.result_present && state.result_current && !state.busy) {
+          reset();
+          showingBoardResult = true;
+          runStages(true, state);
         }
       },
     });
