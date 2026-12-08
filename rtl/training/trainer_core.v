@@ -40,6 +40,8 @@ module trainer_core #(
     output wire         busy,
     output reg          epoch_done,      // one clock pulse after every finished epoch
     output reg  [15:0]  epoch,           // epochs finished so far
+    output wire [15:0]  epochs_total,    // epochs asked for by the last TRAIN
+    output wire         training_active, // busy training or scoring (not classifying)
     output reg          train_finished,  // one clock pulse when training and scoring are done
     output reg  [7:0]   train_hits,      // right answers on the 120 training flowers
     output reg  [7:0]   test_hits,       // right answers on the 30 test flowers
@@ -71,6 +73,8 @@ module trainer_core #(
     reg [4:0] weight_n;       // which of the 28 weights is being drawn
 
     assign busy = (state != S_IDLE);
+    assign epochs_total = epochs_target;
+    assign training_active = (state != S_IDLE) && (mode != M_CLASSIFY);
 
     // ------------------------------------------------------------ the network
     reg signed [15:0] w1 [0:15];

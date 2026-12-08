@@ -176,6 +176,26 @@ python software/training/training_server.py --port COM5    # the real board (tra
 
 UART protocol (9-byte request `A5 7C | cmd | 4 bytes | xor`, answer `7C A5 | cmd | payload | xor`): `01` TRAIN (seed, epochs), `02` STATUS (working, epoch, train hits, test hits), `03` CLASSIFY (4 int8 measurements, answer: 3 sums and the species), `04` DUMP (the 84 bytes of learned weights), `FF` refusal (busy or not trained yet). Details are in the header of `rtl/training/trainer_controller.v`.
 
+## Using the board's buttons (both modes)
+
+The board is a front panel as well, in Mode A and Mode B alike (`rtl/shared/panel/board_panel.v`). The PC page keeps working at the same time: the chip takes requests from the PC and from the buttons in turn, and the page **follows the board** (it polls `GET /panel` every 0.4 s: the sliders move when you press the buttons, and when you press Play on the board the page runs the same flower; in Mode B after training it jumps to the classify page).
+
+| Control | What it does |
+|---|---|
+| BTNL / BTNR | previous / next measurement (sepal length, sepal width, petal length, petal width) |
+| BTNU / BTND | +0.1 / -0.1 cm on the selected measurement (hold to repeat, faster after a second); stops at the end of the page's slider range |
+| BTNC | **Play**: classify the flower. Mode B with SW15 up: **train** instead |
+| SW1:0 | matrix engine: 0 sequential, 1 parallel, 2 or 3 systolic |
+| SW7:4 | Mode B: number of epochs = value x 25 (0 means 100) |
+| SW13 | Mode B: classify on the 8-bit matrix engines (works once the PC has loaded the weights, otherwise on the chip's own 16-bit network) |
+| SW14 | show the clock cycles of the last run instead of the species |
+| SW15 | Mode B: BTNC trains (up) or classifies (down) |
+| CPU RESET | resets the chip (the learned weights are lost) |
+
+The 7-segment display shows the measurement being edited on the left (`SL 5.9` = sepal length 5.9 cm; L is length, u is width) and the answer on the right: `SEtO`, `VErS` or `VIrG`, `----` before the first answer, the epoch while training, the cycle count (SW14), and for 2 s after you start a training the random seed in hex (the seed is a free-running counter sampled when you press, so repeat a run from the PC page with that seed). LED[2:0] show the species, LED[3] busy, LED[4] error, LED[5] last request ok, LED[7:6] the engine that ran, LED[15:8] the training progress in Mode B (LED[11:8] the selected measurement in Mode A).
+
+Without a PC, Mode B can train and classify on the chip's own network. The 8-bit matrix-engine path (SW13) needs the PC to write the converted weights after training, because that conversion runs in software. The PANEL request that the page uses is `A5 6D ...` in Mode A and command `05` in Mode B. The pin assignments are in `constraints/nexys_a7_100t.xdc`; the starting flower and the conversion of 0.1 cm steps to the network's int8 inputs are generated from `nn_model.json` (`rtl/shared/panel/panel_features_rom.v`).
+
 ## Test
 
 From Bash with Icarus Verilog and Python 3 installed:

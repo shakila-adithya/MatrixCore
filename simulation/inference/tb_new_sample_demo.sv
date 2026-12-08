@@ -18,11 +18,14 @@ module tb_new_sample_demo;
     reg  resetn = 1'b0;
     reg  rx = 1'b1;
     wire tx;
-    wire [2:0] led;
+    wire [15:0] led_all;
+    wire [2:0]  led = {led_all[4], led_all[5], led_all[3]};   // {error, success, busy}
 
     inference_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(2)) board (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
-        .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led)
+        .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led_all),
+        .BTNC(1'b0), .BTNU(1'b0), .BTND(1'b0), .BTNL(1'b0), .BTNR(1'b0), .SW(16'd0),
+        .SEG(), .DP(), .AN()
     );
 
     // Receives what the board transmits, like the PC's serial port.

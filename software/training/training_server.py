@@ -11,6 +11,7 @@ Requests the page makes:
     POST /forward    {"x": [4 int8], "engine": 0|1|2}  the same flower for the animation: the chip's
                      answer plus the 8-bit version of the learned weights, which the board runs on
                      the chosen matrix engine (it gets them right after training, LOADW)
+    GET  /panel      what the buttons and switches on the board did (the page follows them)
     GET  /trained_model  the learned weights converted to 8-bit, in Mode 1's model format, so the
                      page can show them in the systolic animation
 
@@ -87,6 +88,7 @@ class TrainingService:
         self.model8 = None          # the learned network in 8 bit (Mode A's model format)
         self.engines_ready = False  # ... and the board's matrix engines hold it
         self.engines_note = None
+        self.panel_timeouts = 0
         self.state = self._fresh()
 
     @staticmethod
@@ -188,6 +190,21 @@ class TrainingService:
             self.engines_ready = False
             self.engines_note = str(e)
 
+    def panel(self):
+        """What the board's buttons did, so the page can follow them. None without a board."""
+        if not self.board or self.panel_timeouts >= 3:   # no board, or a bitstream without the panel
+            return {'available': False}
+        try:
+            with self.board_lock:
+                _, payload = self.board.call(host.panel_request())
+        except TimeoutError:
+            self.panel_timeouts += 1
+            raise
+        self.panel_timeouts = 0
+        state = nc.decode_panel_payload(payload)
+        state['available'] = True
+        return state
+
     def trained_model(self):
         """The learned weights as a Mode 1 model (8-bit), plus how well the conversion went."""
         with self.lock:
@@ -258,6 +275,11 @@ def make_handler(service):
                 return self._send(200, {'mode': 'training', 'backend': service.backend})
             if self.path == '/status':
                 return self._send(200, service.status())
+            if self.path == '/panel':
+                try:
+                    return self._send(200, service.panel())
+                except Exception as e:  # the board may be busy or not answer: the page just tries again
+                    return self._send(200, {'available': True, 'error': str(e)})
             if self.path == '/trained_model':
                 try:
                     return self._send(200, service.trained_model())

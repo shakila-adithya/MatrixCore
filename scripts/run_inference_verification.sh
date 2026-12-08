@@ -25,7 +25,9 @@ run_test tb_inference_uart \
     "ALL INFERENCE UART TESTS PASSED: 17 requests answered"
 
 run_test tb_inference_uart_engines \
-    "ALL ENGINE-SELECT UART TESTS PASSED: 22 requests answered"
+    "ALL ENGINE-SELECT UART TESTS PASSED: 35 requests answered"
+
+run_test tb_board_panel     "ALL BOARD PANEL TESTS PASSED: 49 exact checks"
 
 run_test tb_new_sample_demo \
     "NEW SAMPLE DEMO PASSED: the board says versicolor, same as the Python model"
@@ -36,6 +38,6 @@ grep -q "^OK" "$LOG/python_run_inference.log"
 
 echo "========================================"
 echo "ALL INFERENCE (MODE A) TESTS PASSED"
-echo "RTL suites: 6/6, generated files and Python tests: PASS"
+echo "RTL suites: 7/7, generated files and Python tests: PASS"
 echo "Logs: $LOG"
 echo "========================================"

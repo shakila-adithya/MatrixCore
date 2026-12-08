@@ -11,7 +11,12 @@
 // the 8-bit version of the learned network (LOADW) and run it on the matrix engines (INFER).
 // See trainer_controller.v for the packet format.
 //
-// LED[0] working, LED[1] last request succeeded, LED[2] last request failed.
+// The board is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement, BTNU/BTND
+// change it, BTNC classifies (SW15 up: trains, SW[7:4] x 25 epochs), SW[1:0] pick the matrix
+// engine, SW13 classifies on the 8-bit matrix engines, SW14 shows the clock cycles. The PC and the
+// buttons share the chip through trainer_arbiter and core_arbiter.
+// LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
+// LED[7:6] engine used, LED[15:8] training progress.
 // Same pins as inference_top, so the same constraints file is used.
 module training_top #(
     parameter CLK_HZ = 100000000,
@@ -21,7 +26,12 @@ module training_top #(
     input  wire       CPU_RESETN,   // active low
     input  wire       UART_TXD_IN,  // from the PC (FPGA receive pin)
     output wire       UART_RXD_OUT, // to the PC (FPGA transmit pin)
-    output wire [2:0] LED
+    input  wire       BTNC, BTNU, BTND, BTNL, BTNR,
+    input  wire [15:0] SW,
+    output wire [15:0] LED,
+    output wire [6:0] SEG,          // 7-segment display, active low: {g,f,e,d,c,b,a}
+    output wire       DP,
+    output wire [7:0] AN
 );
 
     wire clk = CLK100MHZ;
@@ -60,6 +70,19 @@ module training_top #(
     wire [15:0]  epochs;
     wire         start_classify;
     wire [31:0]  classify_x;
+    wire         pc_train, pc_classify, pc_classify_done, train_started;
+    wire [15:0]  pc_seed, pc_epochs;
+    wire [31:0]  pc_x;
+    wire         panel_train, panel_classify, panel_classify_done;
+    wire [15:0]  panel_seed, panel_epochs;
+    wire [31:0]  panel_x;
+    wire [1:0]   panel_engine;
+    wire         panel_use_engines, panel_run;
+    wire [87:0]  panel_state;
+    wire [15:0]  epochs_total;
+    wire         training_active;
+    wire [2:0]   ctl_status;     // {error, success, busy}
+    wire         nn_loaded;
     wire         core_busy;
     wire [15:0]  epoch;
     wire         train_finished;
@@ -77,7 +100,7 @@ module training_top #(
         .clk(clk), .reset(reset),
         .start_train(start_train), .seed(seed), .epochs(epochs),
         .start_classify(start_classify), .classify_x(classify_x),
-        .busy(core_busy), .epoch_done(), .epoch(epoch),
+        .busy(core_busy), .epoch_done(), .epoch(epoch), .epochs_total(epochs_total), .training_active(training_active),
         .train_finished(train_finished), .train_hits(train_hits), .test_hits(test_hits),
         .classify_done(classify_done), .class_scores(class_scores), .class_decision(class_decision),
         .w1_flat(w1_flat), .b1_flat(b1_flat), .w2_flat(w2_flat), .b2_flat(b2_flat)
@@ -85,7 +108,8 @@ module training_top #(
 
     // The 8-bit version of the learned network, run on the matrix engines (as in Mode A).
     // Its weights are written by the PC after training (LOADW), so nothing is reloaded.
-    wire         nn_wr_en, nn_start, nn_done;
+    wire         nn_wr_en, nn_req, nn_done_raw, nn_done, nn_start, nn_panel_done;
+    wire         nn_busy;
     wire [3:0]   nn_wr_index;
     wire [31:0]  nn_wr_data, nn_inputs;
     wire [1:0]   nn_engine, nn_engine_used, nn_decision;
@@ -93,13 +117,23 @@ module training_top #(
     wire [127:0] nn_hidden_raw;
     wire [95:0]  nn_scores;
 
+    wire [31:0]  nn_core_inputs;
+    wire [1:0]   nn_core_engine;
+    core_arbiter nn_arbiter (
+        .clk(clk), .reset(reset),
+        .a_req(nn_req), .a_inputs(nn_inputs), .a_engine(nn_engine), .a_done(nn_done),
+        .b_req(panel_run && panel_use_engines), .b_inputs(panel_x), .b_engine(panel_engine), .b_done(nn_panel_done),
+        .core_busy(nn_busy), .core_done(nn_done_raw),
+        .core_start(nn_start), .core_inputs(nn_core_inputs), .core_engine(nn_core_engine)
+    );
+
     nn_inference_core #(.ENGINE(3), .WRITABLE_WEIGHTS(1)) matrix_network (
         .clk(clk), .reset(reset),
-        .start(nn_start), .inputs(nn_inputs), .engine_select(nn_engine),
+        .start(nn_start), .inputs(nn_core_inputs), .engine_select(nn_core_engine),
         .wr_en(nn_wr_en), .wr_index(nn_wr_index), .wr_data(nn_wr_data),
         .engine_used(nn_engine_used),
         .cycles_total(nn_cycles_total), .cycles_l1(nn_cycles_l1), .cycles_l2(nn_cycles_l2),
-        .busy(), .done(nn_done),
+        .busy(nn_busy), .done(nn_done_raw),
         .hidden_raw(nn_hidden_raw), .scores(nn_scores), .decision(nn_decision)
     );
 
@@ -107,19 +141,50 @@ module training_top #(
         .clk(clk), .reset(reset),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
         .tx_busy(tx_busy), .tx_start(tx_start), .tx_data(tx_data),
-        .core_start_train(start_train), .core_seed(seed), .core_epochs(epochs),
-        .core_start_classify(start_classify), .core_classify_x(classify_x),
+        .core_start_train(pc_train), .core_seed(pc_seed), .core_epochs(pc_epochs),
+        .core_start_classify(pc_classify), .core_classify_x(pc_x),
         .core_busy(core_busy), .core_epoch(epoch), .core_train_finished(train_finished),
         .core_train_hits(train_hits), .core_test_hits(test_hits),
-        .core_classify_done(classify_done), .core_class_scores(class_scores),
+        .core_classify_done(pc_classify_done), .core_class_scores(class_scores),
         .core_class_decision(class_decision),
         .core_network({b2_flat, w2_flat, b1_flat, w1_flat}),
         .nn_wr_en(nn_wr_en), .nn_wr_index(nn_wr_index), .nn_wr_data(nn_wr_data),
-        .nn_start(nn_start), .nn_engine(nn_engine), .nn_inputs(nn_inputs),
+        .nn_start(nn_req), .nn_engine(nn_engine), .nn_inputs(nn_inputs),
         .nn_done(nn_done), .nn_hidden_raw(nn_hidden_raw), .nn_scores(nn_scores),
         .nn_decision(nn_decision), .nn_engine_used(nn_engine_used),
         .nn_cycles_total(nn_cycles_total), .nn_cycles_l1(nn_cycles_l1), .nn_cycles_l2(nn_cycles_l2),
-        .status(LED)
+        .core_train_started(train_started), .panel_state(panel_state), .nn_loaded(nn_loaded),
+        .status(ctl_status)
+    );
+
+    trainer_arbiter trainer_share (
+        .clk(clk), .reset(reset),
+        .a_train(pc_train), .a_seed(pc_seed), .a_epochs(pc_epochs),
+        .a_classify(pc_classify), .a_x(pc_x), .a_classify_done(pc_classify_done),
+        .b_train(panel_train), .b_seed(panel_seed), .b_epochs(panel_epochs),
+        .b_classify(panel_run && !panel_use_engines), .b_x(panel_x), .b_classify_done(panel_classify_done),
+        .core_busy(core_busy), .core_classify_done(classify_done),
+        .core_start_train(start_train), .core_seed(seed), .core_epochs(epochs),
+        .core_start_classify(start_classify), .core_x(classify_x),
+        .train_started(train_started)
+    );
+
+    // The panel: buttons, switches, LEDs and the 7-segment display
+    wire        shown_valid = classify_done | nn_done_raw;
+    wire [1:0]  shown_decision = nn_done_raw ? nn_decision : class_decision;
+    board_panel #(.CLK_HZ(CLK_HZ), .MODE(1)) panel (
+        .clk(clk), .reset(reset),
+        .btn_c(BTNC), .btn_u(BTNU), .btn_d(BTND), .btn_l(BTNL), .btn_r(BTNR), .sw(SW),
+        .x(panel_x), .engine(panel_engine), .run_req(panel_run),
+        .train_req(panel_train), .train_seed(panel_seed), .train_epochs(panel_epochs),
+        .use_engines(panel_use_engines),
+        .result_valid(shown_valid), .result_decision(shown_decision),
+        .result_has_cycles(nn_done_raw), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
+        .train_busy(training_active), .train_done(train_finished),
+        .epoch(epoch), .epochs_total(epochs_total), .engines_loaded(nn_loaded),
+        .busy(ctl_status[0] || core_busy || nn_busy), .error(ctl_status[2]), .success(ctl_status[1]),
+        .state_out(panel_state),
+        .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
     );
 
 endmodule

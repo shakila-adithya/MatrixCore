@@ -507,7 +507,35 @@
 
   reset();
   checkBackend();
-  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; };
+  // ---- The board's own buttons (rtl/shared/panel/board_panel.v) ------------
+  // The server reads the board panel's state. The page follows the flower the buttons set, and
+  // plays the animation when Play is pressed on the board. Without a board /panel says so and the
+  // polling stops.
+  const ENGINE_NAMES = ["sequential", "parallel", "systolic"];
+  let mirrorTimer = null;
+  async function pollPanel() {
+    let p;
+    try { p = await (await fetch("/panel")).json(); } catch (e) { return; }
+    if (!p || p.available === false) { clearInterval(mirrorTimer); mirrorTimer = null; return; }
+    if (p.error || !p.tenths) return;
+    const seen = window.__panelSeen;                 // survives the page being rebuilt
+    const now = { seq: p.run_seq, tenths: p.tenths.join(",") };
+    window.__panelSeen = now;
+    if (!seen) return;
+    const moved = seen.tenths !== now.tenths, played = seen.seq !== now.seq;
+    if (!moved && !played) return;
+    raw = p.tenths.map(t => t / 10);
+    raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
+    if (ENGINE_NAMES[p.engine] && ENGINE_NAMES[p.engine] !== engineMode) setEngine(ENGINE_NAMES[p.engine]);
+    changed();
+    if (!played) return;
+    window.dispatchEvent(new CustomEvent("board-run", { detail: { raw: raw.slice() } }));
+    if (!$("viewA").hidden) { clearTimeout(rerun); rerun = setTimeout(() => runStages(true), 200); }
+  }
+  clearInterval(mirrorTimer);
+  mirrorTimer = setInterval(pollPanel, 400);
+
+  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; clearInterval(mirrorTimer); };
   if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
   }
   window.bootAnimation = boot;

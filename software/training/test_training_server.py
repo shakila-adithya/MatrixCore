@@ -55,6 +55,8 @@ class FakeChip:
             return cmd, struct.pack('<BHBB', int(working) | (int(self.trained) << 1), epoch, tr, te)
         if self.polls_left > 0:
             raise RuntimeError(f'Command {cmd:02X} refused: the chip is busy')
+        if cmd == host.CMD_PANEL:
+            return cmd, struct.pack('<4bBBBBHB', 59, 28, 43, -2, 3, 2, 7, 0b01000101, 18, 1)
         if host.CMD_LOAD_FIRST <= cmd < host.CMD_LOAD_FIRST + host.WORD_COUNT:
             self.words[cmd - host.CMD_LOAD_FIRST] = bytes(args)
             return cmd, bytes(1)
@@ -90,6 +92,9 @@ class ModelBackend(unittest.TestCase):
     def setUp(self):
         srv.CPU_EPOCH_SECONDS = 0
         self.service = srv.TrainingService()
+
+    def test_no_board_no_panel(self):
+        self.assertEqual(self.service.panel(), {'available': False})
 
     def test_fresh_state(self):
         st = self.service.status()
@@ -234,6 +239,13 @@ class BoardBackend(unittest.TestCase):
         self.assertNotIn('cycles', got)
         self.assertIn('engines_note', got)
         self.assertEqual(got['chip_decision'], 1)
+
+    def test_panel_state_comes_from_the_board(self):
+        got = self.service.panel()
+        self.assertTrue(got['available'])
+        self.assertEqual((got['tenths'], got['selected'], got['engine'], got['run_seq']), ([59, 28, 43, -2], 3, 2, 7))
+        self.assertEqual((got['decision'], got['cycles'], got['engine_used']), (1, 18, 1))
+        self.assertEqual(host.PAYLOAD_LENGTH[host.CMD_PANEL], 11)
 
     def test_a_chip_that_disagrees_is_reported(self):
         real_call = self.chip.call

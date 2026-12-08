@@ -25,6 +25,7 @@
 //                    request with engine choice. Answer payload (36 bytes): 4 hidden values
 //                    (int32), 3 scores (int32), species, engine, then the cycle counts (u16
 //                    each): whole run, layer 1, layer 2. Refused until all 15 words are loaded.
+//   cmd 05 PANEL     answer payload (11 bytes): what the board's buttons did, see board_panel.v.
 //   cmd FF NACK      ... reason 03 = the 8-bit network is not loaded yet.
 //
 // Bad input is dropped and flagged on the error LED, like in Mode A: a wrong checksum, an
@@ -60,6 +61,9 @@ module trainer_controller #(
     input  wire [95:0]  core_class_scores,
     input  wire [1:0]   core_class_decision,
     input  wire [671:0] core_network,       // {b2, w2, b1, w1}
+    input  wire         core_train_started, // a training began (from the PC or the panel)
+    input  wire [87:0]  panel_state,        // board_panel state_out
+    output wire         nn_loaded,          // all 15 words of the 8-bit network are in
 
     // 8-bit network on the matrix engines (nn_inference_core with WRITABLE_WEIGHTS)
     output reg          nn_wr_en,
@@ -90,6 +94,7 @@ module trainer_controller #(
     localparam [7:0] CMD_STATUS   = 8'h02;
     localparam [7:0] CMD_CLASSIFY = 8'h03;
     localparam [7:0] CMD_DUMP     = 8'h04;
+    localparam [7:0] CMD_PANEL    = 8'h05;
     localparam [7:0] CMD_NACK     = 8'hFF;
 
     localparam [7:0] REASON_BUSY        = 8'h01;
@@ -135,6 +140,7 @@ module trainer_controller #(
     assign core_epochs     = arguments[31:16];
     assign core_classify_x = arguments;
     assign nn_wr_data      = arguments;
+    assign nn_loaded       = (loaded_words == ALL_WORDS);
     assign nn_inputs       = arguments;
     assign status = {error, success, (core_busy || (state != WAIT_HEADER_0 && state != WAIT_HEADER_1))};
 
@@ -159,6 +165,10 @@ module trainer_controller #(
             nn_wr_en <= 1'b0;
             nn_start <= 1'b0;
             if (core_train_finished) trained <= 1'b1;
+            if (core_train_started) begin   // a new training makes the old network and its 8-bit copy stale
+                trained <= 1'b0;
+                loaded_words <= 15'd0;
+            end
 
             if (state == LOAD_BODY || state == CHECK_SUM) begin
                 if (rx_valid) idle_count <= 32'd0;
@@ -211,7 +221,7 @@ module trainer_controller #(
                     CHECK_SUM: begin
                         if (rx_valid) begin
                             if (rx_data == request_xor &&
-                                (command == CMD_TRAIN || command == CMD_STATUS ||
+                                (command == CMD_TRAIN || command == CMD_STATUS || command == CMD_PANEL ||
                                  command == CMD_CLASSIFY || command == CMD_DUMP ||
                                  (command >= CMD_LOAD_FIRST && command <= CMD_LOAD_LAST) ||
                                  (command >= CMD_INFER_0 && command <= CMD_INFER_2)))
@@ -233,6 +243,11 @@ module trainer_controller #(
                                 payload <= {632'd0, core_test_hits, core_train_hits, core_epoch,
                                             6'd0, trained, core_busy};
                                 payload_length <= 7'd5;
+                                state <= SEND_BYTE;
+                            end
+                            CMD_PANEL: begin
+                                payload <= {584'd0, panel_state};
+                                payload_length <= 7'd11;
                                 state <= SEND_BYTE;
                             end
                             CMD_TRAIN: begin

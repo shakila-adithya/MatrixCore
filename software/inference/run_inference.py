@@ -30,7 +30,10 @@ REQUEST_HEADER = b'\xA5\x6B'
 RESPONSE_HEADER = b'\x6B\xA5'
 RESPONSE_LENGTH = 32
 REQUEST_HEADER_2 = b'\xA5\x6C'
+REQUEST_HEADER_3 = b'\xA5\x6D'
 RESPONSE_HEADER_2 = b'\x6C\xA5'
+RESPONSE_HEADER_3 = b'\x6D\xA5'
+PANEL_PAYLOAD = 11
 RESPONSE_LENGTH_2 = 39
 ENGINES = ['sequential', 'parallel', 'systolic']
 # Clock cycles the hardware counts for one flower, per engine: (whole run, layer 1, layer 2).
@@ -123,6 +126,49 @@ def decode_with_cycles(packet):
     values = struct.unpack('<4i3iBBHHH', payload)
     return {'hidden': list(values[0:4]), 'scores': list(values[4:7]), 'decision': values[7],
             'engine': values[8], 'cycles': values[9], 'cycles_l1': values[10], 'cycles_l2': values[11]}
+
+
+def panel_request():
+    """Ask the board what its buttons did (see rtl/shared/panel/board_panel.v)."""
+    return REQUEST_HEADER_3 + bytes(4) + b'\x00'
+
+
+def decode_panel_payload(payload):
+    """The board panel's state: the flower the buttons set (tenths of a cm), the selected
+    measurement, the engine switches, how many answers it has given, and the last answer."""
+    if len(payload) != PANEL_PAYLOAD:
+        raise ValueError('Invalid panel payload length')
+    *tenths, selected, engine, run_seq, flags, cycles, engine_used = struct.unpack('<4bBBBBHB', payload)
+    return {'tenths': tenths, 'selected': selected, 'engine': engine, 'run_seq': run_seq,
+            'decision': flags & 3, 'has_result': bool(flags & 4), 'train_switch': bool(flags & 8),
+            'cycles_switch': bool(flags & 16), 'engines_switch': bool(flags & 32),
+            'has_cycles': bool(flags & 64), 'trained': bool(flags & 128),
+            'cycles': cycles, 'engine_used': engine_used}
+
+
+def decode_panel(packet):
+    if len(packet) != PANEL_PAYLOAD + 3 or packet[:2] != RESPONSE_HEADER_3:
+        raise ValueError('Invalid panel response length or header')
+    payload = packet[2:-1]
+    if checksum(payload) != packet[-1]:
+        raise ValueError('Invalid panel response checksum')
+    return decode_panel_payload(payload)
+
+
+def transact_panel(port, baud=115200):
+    """Read the board panel's state over the serial port."""
+    import serial  # pyserial is only needed for the physical board
+    with serial.Serial(port, baudrate=baud, timeout=0.1, write_timeout=2) as conn:
+        conn.reset_input_buffer()
+        conn.write(panel_request())
+        conn.flush()
+        deadline = time.monotonic() + 1
+        buf = bytearray()
+        while len(buf) < PANEL_PAYLOAD + 3 and time.monotonic() < deadline:
+            buf.extend(conn.read(PANEL_PAYLOAD + 3 - len(buf)))
+    if len(buf) != PANEL_PAYLOAD + 3:
+        raise TimeoutError('The board did not answer the panel request (needs the newest bitstream).')
+    return decode_panel(bytes(buf))
 
 
 def decode(packet):

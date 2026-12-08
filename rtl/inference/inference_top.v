@@ -11,7 +11,13 @@
 //
 // ENGINE picks the matrix architecture: 0 sequential, 1 parallel, 2 systolic, or 3 for all
 // three in one bitstream (the PC then chooses per request and gets the cycle counts back).
-// LED[0] busy, LED[1] last request succeeded, LED[2] last request failed.
+//
+// The board itself is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement,
+// BTNU/BTND change it, BTNC classifies, SW[1:0] pick the engine, SW14 shows the clock cycles.
+// The PC and the buttons can both ask; core_arbiter lets them take turns.
+// LED[2:0] species, LED[3] busy, LED[4] last request failed, LED[5] last request succeeded,
+// LED[7:6] engine used, LED[11:8] selected measurement. The 7-segment display shows the flower
+// and the answer.
 module inference_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200,
@@ -21,7 +27,12 @@ module inference_top #(
     input  wire       CPU_RESETN,   // active low
     input  wire       UART_TXD_IN,  // from the PC (FPGA receive pin)
     output wire       UART_RXD_OUT, // to the PC (FPGA transmit pin)
-    output wire [2:0] LED
+    input  wire       BTNC, BTNU, BTND, BTNL, BTNR,
+    input  wire [15:0] SW,
+    output wire [15:0] LED,
+    output wire [6:0] SEG,          // 7-segment display, active low: {g,f,e,d,c,b,a}
+    output wire       DP,
+    output wire [7:0] AN
 );
 
     wire clk = CLK100MHZ;
@@ -55,16 +66,36 @@ module inference_top #(
     );
 
     // Neural network
-    wire         core_start;
-    wire [31:0]  core_inputs;
     wire         core_busy;
     wire         core_done;
     wire [127:0] core_hidden_raw;
     wire [95:0]  core_scores;
     wire [1:0]   core_decision;
-    wire [1:0]   core_engine;
     wire [1:0]   core_engine_used;
     wire [15:0]  core_cycles_total, core_cycles_l1, core_cycles_l2;
+
+    // The core is shared by the PC (controller) and the panel.
+    wire         pc_req, pc_done;
+    wire [31:0]  pc_inputs;
+    wire [1:0]   pc_engine;
+    wire         core_start;
+    wire [31:0]  core_inputs;
+    wire [1:0]   core_engine;
+
+    wire         panel_run;
+    wire [31:0]  panel_x;
+    wire [1:0]   panel_engine;
+    wire [87:0]  panel_state;
+    wire         panel_done;
+    wire [2:0]   ctl_status;     // {error, success, busy}
+
+    core_arbiter arbiter (
+        .clk(clk), .reset(reset),
+        .a_req(pc_req), .a_inputs(pc_inputs), .a_engine(pc_engine), .a_done(pc_done),
+        .b_req(panel_run), .b_inputs(panel_x), .b_engine(panel_engine), .b_done(panel_done),
+        .core_busy(core_busy), .core_done(core_done),
+        .core_start(core_start), .core_inputs(core_inputs), .core_engine(core_engine)
+    );
 
     nn_inference_core #(.ENGINE(ENGINE)) network (
         .clk(clk), .reset(reset),
@@ -80,13 +111,29 @@ module inference_top #(
         .clk(clk), .reset(reset),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
         .tx_busy(tx_busy), .tx_start(tx_start), .tx_data(tx_data),
-        .core_start(core_start), .core_inputs(core_inputs), .core_done(core_done),
-        .core_engine(core_engine), .core_engine_used(core_engine_used),
+        .core_start(pc_req), .core_inputs(pc_inputs), .core_done(pc_done),
+        .core_engine(pc_engine), .core_engine_used(core_engine_used),
         .core_cycles_total(core_cycles_total), .core_cycles_l1(core_cycles_l1),
         .core_cycles_l2(core_cycles_l2),
         .core_hidden_raw(core_hidden_raw), .core_scores(core_scores),
         .core_decision(core_decision),
-        .status(LED)
+        .panel_state(panel_state),
+        .status(ctl_status)
+    );
+
+    // The panel: buttons, switches, LEDs and the 7-segment display
+    board_panel #(.CLK_HZ(CLK_HZ), .MODE(0)) panel (
+        .clk(clk), .reset(reset),
+        .btn_c(BTNC), .btn_u(BTNU), .btn_d(BTND), .btn_l(BTNL), .btn_r(BTNR), .sw(SW),
+        .x(panel_x), .engine(panel_engine), .run_req(panel_run),
+        .train_req(), .train_seed(), .train_epochs(), .use_engines(),
+        .result_valid(core_done), .result_decision(core_decision),
+        .result_has_cycles(1'b1), .result_cycles(core_cycles_total), .result_engine(core_engine_used),
+        .train_busy(1'b0), .train_done(1'b0), .epoch(16'd0), .epochs_total(16'd0),
+        .engines_loaded(1'b0),
+        .busy(ctl_status[0] || core_busy), .error(ctl_status[2]), .success(ctl_status[1]),
+        .state_out(panel_state),
+        .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
     );
 
 endmodule

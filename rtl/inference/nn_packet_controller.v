@@ -24,6 +24,10 @@
 //   xor            XOR of the 36 payload bytes
 // The cycle counts are counted by the hardware (see nn_inference_core).
 //
+// Panel request (7 bytes):   A5 6D | 00 00 00 00 | 00      reads what the board's buttons did
+// Response (14 bytes):  6D A5 | payload (11 bytes) | xor   see board_panel.v (state_out): the four
+//   measurements in tenths of a cm, selected one, engine switch, answer count, flags, cycles, engine
+//
 // Bad input is dropped and flagged on the error LED:
 //   - a wrong checksum
 //   - an engine number above 2
@@ -47,7 +51,7 @@ module nn_packet_controller #(
     output reg  [7:0]   tx_data,
 
     // Inference core
-    output reg          core_start,
+    output reg          core_start,      // a request: the arbiter starts the core when it is free
     output wire [31:0]  core_inputs,
     output reg  [1:0]   core_engine,
     input  wire [1:0]   core_engine_used,
@@ -59,6 +63,9 @@ module nn_packet_controller #(
     input  wire [95:0]  core_scores,
     input  wire [1:0]   core_decision,
 
+    // what the board's panel did (board_panel state_out)
+    input  wire [87:0]  panel_state,
+
     // Status: {error, success, busy}
     output wire [2:0]   status
 );
@@ -69,6 +76,9 @@ module nn_packet_controller #(
     localparam [7:0] REQUEST_HEADER_0  = 8'hA5;
     localparam [7:0] REQUEST_HEADER_1  = 8'h6B;   // classic request
     localparam [7:0] REQUEST_HEADER_2  = 8'h6C;   // request with engine choice, answered with cycle counts
+    localparam [7:0] REQUEST_HEADER_3  = 8'h6D;   // panel state request
+    localparam [7:0] RESPONSE_HEADER_3 = 8'h6D;
+    localparam PANEL_BYTES = 11;
     localparam [7:0] RESPONSE_HEADER_0 = 8'h6B;
     localparam [7:0] RESPONSE_HEADER_2 = 8'h6C;
     localparam [7:0] RESPONSE_HEADER_1 = 8'hA5;
@@ -97,6 +107,7 @@ module nn_packet_controller #(
 
     reg [3:0]  state;
     reg        extended;
+    reg        panel_request;
     reg [1:0]  load_index;
     reg [5:0]  send_index;
     reg [31:0] input_buffer;
@@ -112,7 +123,7 @@ module nn_packet_controller #(
 
     assign core_inputs = input_buffer;
     assign status      = {error, success, (state != WAIT_HEADER_0 && state != WAIT_HEADER_1)};
-    wire [5:0] last_index = extended ? EXTENDED_LAST : CLASSIC_LAST;
+    wire [5:0] last_index = panel_request ? PANEL_BYTES + 2 : extended ? EXTENDED_LAST : CLASSIC_LAST;
 
     // Response byte number n (0 = first header byte).
     wire [7:0] payload_byte = payload[8*(send_index-2) +: 8];
@@ -121,6 +132,7 @@ module nn_packet_controller #(
         if (reset) begin
             state        <= WAIT_HEADER_0;
             extended     <= 1'b0;
+            panel_request <= 1'b0;
             core_engine  <= 2'd2;
             load_index   <= 2'd0;
             send_index   <= 6'd0;
@@ -163,12 +175,13 @@ module nn_packet_controller #(
 
                     WAIT_HEADER_1: begin
                         if (rx_valid) begin
-                            if (rx_data == REQUEST_HEADER_1 || rx_data == REQUEST_HEADER_2) begin
+                            if (rx_data == REQUEST_HEADER_1 || rx_data == REQUEST_HEADER_2 || rx_data == REQUEST_HEADER_3) begin
                                 load_index  <= 2'd0;
                                 request_xor <= 8'd0;
                                 success     <= 1'b0;
                                 error       <= 1'b0;
                                 extended    <= (rx_data == REQUEST_HEADER_2);
+                                panel_request <= (rx_data == REQUEST_HEADER_3);
                                 core_engine <= 2'd2;   // the classic request runs the systolic engine
                                 state       <= (rx_data == REQUEST_HEADER_2) ? GET_ENGINE : LOAD_INPUTS;
                             end else if (rx_data != REQUEST_HEADER_0) begin
@@ -203,7 +216,12 @@ module nn_packet_controller #(
 
                     CHECK_SUM: begin
                         if (rx_valid) begin
-                            if (rx_data == request_xor) begin
+                            if (rx_data == request_xor && panel_request) begin
+                                payload      <= {{(8*PAYLOAD_BYTES-88){1'b0}}, panel_state};
+                                send_index   <= 6'd0;
+                                response_xor <= 8'd0;
+                                state        <= SEND_BYTE;
+                            end else if (rx_data == request_xor) begin
                                 core_start <= 1'b1;
                                 state      <= WAIT_CORE;
                             end else begin
@@ -227,7 +245,7 @@ module nn_packet_controller #(
                     SEND_BYTE: begin
                         if (!tx_busy) begin
                             if (send_index == 0) begin
-                                tx_data <= extended ? RESPONSE_HEADER_2 : RESPONSE_HEADER_0;
+                                tx_data <= panel_request ? RESPONSE_HEADER_3 : extended ? RESPONSE_HEADER_2 : RESPONSE_HEADER_0;
                             end else if (send_index == 1) begin
                                 tx_data <= RESPONSE_HEADER_1;
                             end else if (send_index == last_index) begin

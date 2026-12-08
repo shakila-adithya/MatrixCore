@@ -21,11 +21,16 @@ module tb_inference_uart_engines;
     reg  resetn = 1'b0;
     reg  rx = 1'b1;
     wire tx;
-    wire [2:0] led;
+    reg btn_c = 0, btn_u = 0, btn_d = 0, btn_l = 0, btn_r = 0;
+    reg [15:0] sw = 16'd0;
+    wire [15:0] led_all;
+    wire [2:0]  led = {led_all[4], led_all[5], led_all[3]};   // {error, success, busy}
 
     inference_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .ENGINE(3)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
-        .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led)
+        .UART_TXD_IN(rx), .UART_RXD_OUT(tx), .LED(led_all),
+        .BTNC(btn_c), .BTNU(btn_u), .BTND(btn_d), .BTNL(btn_l), .BTNR(btn_r), .SW(sw),
+        .SEG(), .DP(), .AN()
     );
 
     reg  [7:0] observed [0:63];
@@ -151,8 +156,41 @@ module tb_inference_uart_engines;
         end
     endtask
 
+    // ---- the board's panel, read over the UART (header A5 6D) ----
+    reg signed [7:0] p_tenths [0:3];
+    reg [7:0] p_sel, p_engine, p_seq, p_flags, p_engine_used;
+    reg [15:0] p_cycles;
+    task automatic read_panel;
+        integer i;
+        reg [7:0] sum;
+        begin
+            send_byte(8'hA5); send_byte(8'h6D);
+            for (i = 0; i < 4; i = i + 1) send_byte(8'h00);
+            send_byte(8'h00);
+            wait (received == 14);
+            repeat (50) @(negedge clk);
+            if (observed[0] !== 8'h6D || observed[1] !== 8'hA5) $fatal(1, "panel response header wrong");
+            sum = 8'd0;
+            for (i = 0; i < 11; i = i + 1) sum = sum ^ observed[2 + i];
+            if (observed[13] !== sum) $fatal(1, "panel response checksum wrong");
+            for (i = 0; i < 4; i = i + 1) p_tenths[i] = observed[2 + i];
+            p_sel = observed[6]; p_engine = observed[7]; p_seq = observed[8]; p_flags = observed[9];
+            p_cycles = {observed[11], observed[10]}; p_engine_used = observed[12];
+            requests = requests + 1;
+            @(negedge clk);
+            received = 0;
+        end
+    endtask
+
+    task automatic hold_button_c(input integer ms);
+        begin btn_c = 1; repeat (ms * 1000) @(negedge clk); btn_c = 0; repeat (30000) @(negedge clk); end
+    endtask
+
     integer e, i;
     int index;
+    reg [7:0] seq0, uart_class;
+    reg [1:0] panel_class;
+    integer offset;
 
     initial begin
         repeat (5) @(negedge clk);
@@ -202,6 +240,52 @@ module tb_inference_uart_engines;
             index = (i * 37 + 11) % VECTOR_COUNT;
             send_request(i % 3, vector_input(index), 1'b0);
             check_extended(i % 3, index);
+        end
+
+        // 7. the board's buttons
+        sw[1:0] = 2'd1;                              // parallel engine
+        read_panel;
+        seq0 = p_seq;
+        if (p_tenths[0] !== 8'sd59 || p_tenths[1] !== 8'sd28 || p_tenths[2] !== 8'sd43 || p_tenths[3] !== 8'sd13)
+            $fatal(1, "panel: start flower should be 5.9 2.8 4.3 1.3");
+        if (p_sel !== 0 || p_engine !== 1) $fatal(1, "panel: selection %0d engine %0d", p_sel, p_engine);
+        if (!p_flags[2]) $fatal(1, "panel: the answers to the UART requests above are shown too");
+
+        // BTNU on the selected measurement, BTNR to the next one and BTND on that one
+        btn_u = 1; repeat (25000) @(negedge clk); btn_u = 0; repeat (30000) @(negedge clk);
+        btn_r = 1; repeat (25000) @(negedge clk); btn_r = 0; repeat (30000) @(negedge clk);
+        btn_d = 1; repeat (25000) @(negedge clk); btn_d = 0; repeat (30000) @(negedge clk);
+        read_panel;
+        if (p_tenths[0] !== 8'sd60 || p_tenths[1] !== 8'sd27 || p_sel !== 1)
+            $fatal(1, "panel: buttons gave %0d %0d sel %0d", p_tenths[0], p_tenths[1], p_sel);
+
+        // BTNC plays: the panel's own answer must equal what the PC gets for the same flower
+        hold_button_c(25);
+        read_panel;
+        if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play should give one answer, counter %0d -> %0d", seq0, p_seq);
+        if (p_cycles !== 16'd18 || p_engine_used !== 8'd1) $fatal(1, "panel: parallel run should take 18 clocks, got %0d on engine %0d", p_cycles, p_engine_used);
+        panel_class = p_flags[1:0];
+        if (led_all[2:0] !== (3'b001 << panel_class)) $fatal(1, "panel: species LED %b for class %0d", led_all[2:0], panel_class);
+        send_request(1, dut.panel_x, 1'b0);
+        wait (received == 39);
+        repeat (50) @(negedge clk);
+        uart_class = observed[2 + 28];
+        if (uart_class !== {6'd0, panel_class}) $fatal(1, "panel says class %0d, the PC gets %0d for the same flower", panel_class, uart_class);
+        requests = requests + 1;
+        @(negedge clk); received = 0;
+
+        // PC request and button press at almost the same moment: both are answered, one after the other
+        for (offset = 0; offset < 3; offset = offset + 1) begin
+            read_panel;
+            seq0 = p_seq;
+            btn_c = 1;
+            repeat (18500 + 700 * offset) @(negedge clk);
+            send_request(2, vector_input(33), 1'b0);
+            check_extended(2, 33);
+            repeat (30000) @(negedge clk);
+            btn_c = 0; repeat (30000) @(negedge clk);
+            read_panel;
+            if (p_seq !== seq0 + 8'd2) $fatal(1, "collision %0d: expected two answers, counter %0d -> %0d", offset, seq0, p_seq);
         end
 
         $display("ALL ENGINE-SELECT UART TESTS PASSED: %0d requests answered", requests);

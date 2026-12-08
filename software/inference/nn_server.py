@@ -43,6 +43,25 @@ def forward(port, x, engine=None, transact=None):
     return out
 
 
+_panel_timeouts = 0
+
+
+def panel(port, transact_panel=None):
+    """What the board's buttons did, for the page to follow. Without a board there is no panel,
+    and a board whose bitstream predates the panel (no answer three times in a row) is given up on."""
+    global _panel_timeouts
+    if not port or _panel_timeouts >= 3:
+        return {'available': False}
+    try:
+        state = (transact_panel or nc.transact_panel)(port)
+    except TimeoutError:
+        _panel_timeouts += 1
+        raise
+    _panel_timeouts = 0
+    state['available'] = True
+    return state
+
+
 def make_handler(port):
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -52,6 +71,18 @@ def make_handler(port):
             if self.path == '/mode':
                 body = json.dumps({'mode': 'inference', 'backend': 'fpga' if port else 'cpu'}).encode()
                 self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                return self.wfile.write(body)
+            if self.path == '/panel':
+                try:
+                    out, code = panel(port), 200
+                except Exception as e:  # the board may be busy or not answer: the page just tries again
+                    out, code = {'available': True, 'error': str(e)}, 200
+                body = json.dumps(out).encode()
+                self.send_response(code)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')

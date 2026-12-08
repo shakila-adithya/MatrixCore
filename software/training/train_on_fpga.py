@@ -19,6 +19,8 @@ Response (N+4 bytes): 7C A5 | cmd | payload (N bytes) | xor     xor = cmd ^ all 
    cmd 02 STATUS                                             -> flags, epoch (2), train hits, test hits
    cmd 03 CLASSIFY p = four int8 measurements                -> 3 x int32 sums, species
    cmd 04 DUMP                                               -> W1 b1 W2 b2 (84 bytes)
+   cmd 05 PANEL                                              -> what the board's buttons did (11 bytes,
+                     decoded by run_inference.decode_panel_payload)
    cmd 10..1E LOADW  p = one 32-bit word of the 8-bit network (word = cmd - 10)  -> 1 byte, 00
    cmd 20..22 INFER  p = four int8 measurements; cmd - 20 = engine (0 sequential, 1 parallel,
                      2 systolic)  -> hidden (4 x int32), scores (3 x int32), species, engine,
@@ -45,9 +47,9 @@ import fixed_point_trainer as fp    # noqa: E402  the integer model of the chip
 
 REQUEST_HEADER = b'\xA5\x7C'
 RESPONSE_HEADER = b'\x7C\xA5'
-CMD_TRAIN, CMD_STATUS, CMD_CLASSIFY, CMD_DUMP, CMD_NACK = 0x01, 0x02, 0x03, 0x04, 0xFF
+CMD_TRAIN, CMD_STATUS, CMD_CLASSIFY, CMD_DUMP, CMD_PANEL, CMD_NACK = 0x01, 0x02, 0x03, 0x04, 0x05, 0xFF
 CMD_LOAD_FIRST, WORD_COUNT, CMD_INFER_FIRST = 0x10, 15, 0x20
-PAYLOAD_LENGTH = {CMD_TRAIN: 1, CMD_STATUS: 5, CMD_CLASSIFY: 13, CMD_DUMP: 84, CMD_NACK: 2}
+PAYLOAD_LENGTH = {CMD_TRAIN: 1, CMD_STATUS: 5, CMD_CLASSIFY: 13, CMD_DUMP: 84, CMD_PANEL: nc.PANEL_PAYLOAD, CMD_NACK: 2}
 PAYLOAD_LENGTH.update({CMD_LOAD_FIRST + i: 1 for i in range(WORD_COUNT)})
 PAYLOAD_LENGTH.update({CMD_INFER_FIRST + e: 36 for e in range(3)})
 REASONS = {1: 'the chip is busy', 2: 'the chip has not been trained yet',
@@ -93,6 +95,10 @@ def infer_request(engine, x):
     if engine not in (0, 1, 2):
         raise ValueError('engine must be 0 (sequential), 1 (parallel) or 2 (systolic)')
     return request(CMD_INFER_FIRST + engine, struct.pack('<4b', *nc.validate(list(x))))
+
+
+def panel_request():
+    return request(CMD_PANEL)
 
 
 def decode_infer(payload):

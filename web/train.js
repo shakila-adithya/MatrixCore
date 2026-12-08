@@ -227,7 +227,7 @@
       note(`Could not prepare the systolic view: ${e.message}`, true);
     }
   }
-  function showClassify() {
+  function showClassify(autoplay = false, flower = null) {
     if (!animModel) return;
     clearTimeout(switchTimer);
     $("classifyCta").hidden = true;
@@ -235,14 +235,17 @@
     $("engineBox").hidden = false;     // the board runs the trained network on any of the three engines
     intro.textContent = "The FPGA trained this network from random weights. Pick a matrix engine and change the flower, then press Play and the engine " +
       "runs the network step by step. The badge shows where it ran.";
-    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: false });
+    if (flower) { raw = flower.slice(); x = raw.map((v, i) => quantise(v, M.features[i])); }
+    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: autoplay === true });
   }
   function showTraining() {
     showView("B");
   }
-  $("classifyBtn").onclick = showClassify;
+  $("classifyBtn").onclick = () => showClassify();
   $("tabTrain").onclick = showTraining;
-  $("tabClassify").onclick = showClassify;
+  $("tabClassify").onclick = () => showClassify();
+  // Play pressed on the board after training: show the classify page and run it there
+  window.addEventListener("board-run", e => { if (trained && animModel && view !== "A") showClassify(true, e.detail.raw); });
 
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));

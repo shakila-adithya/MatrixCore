@@ -197,5 +197,50 @@ class ServerEngineChoice(unittest.TestCase):
             nn_server.forward('COM1', x, 2, liar)
 
 
+class BoardPanel(unittest.TestCase):
+    """The PANEL request: what the board's buttons and switches did."""
+    PAYLOAD = struct.pack('<4bBBBBHB', 59, 28, -2, 13, 2, 1, 5, 0b11000101, 30, 2)
+
+    @staticmethod
+    def response(payload):
+        return nc.RESPONSE_HEADER_3 + payload + bytes([nc.checksum(payload)])
+
+    def test_request_layout(self):
+        self.assertEqual(nc.panel_request(), b'\xA5m' + bytes(5))
+
+    def test_decode(self):
+        got = nc.decode_panel(self.response(self.PAYLOAD))
+        self.assertEqual(got['tenths'], [59, 28, -2, 13])
+        self.assertEqual((got['selected'], got['engine'], got['run_seq']), (2, 1, 5))
+        self.assertEqual((got['decision'], got['has_result'], got['has_cycles'], got['trained']), (1, True, True, True))
+        self.assertEqual((got['train_switch'], got['cycles_switch'], got['engines_switch']), (False, False, False))
+        self.assertEqual((got['cycles'], got['engine_used']), (30, 2))
+
+    def test_decode_rejects_corruption(self):
+        good = self.response(self.PAYLOAD)
+        for bad in (good[:-1], good[:-1] + bytes([good[-1] ^ 1]), b'k' + good[1:]):
+            with self.assertRaises(ValueError):
+                nc.decode_panel(bad)
+
+    def test_server_panel(self):
+        import nn_server
+        self.assertEqual(nn_server.panel(None), {'available': False})
+        got = nn_server.panel('COM1', lambda port: nc.decode_panel_payload(self.PAYLOAD))
+        self.assertTrue(got['available'])
+        self.assertEqual(got['tenths'], [59, 28, -2, 13])
+
+    def test_server_gives_up_on_a_board_without_the_panel(self):
+        import nn_server
+        nn_server._panel_timeouts = 0
+
+        def silent(port):
+            raise TimeoutError('no answer')
+        for _ in range(3):
+            with self.assertRaises(TimeoutError):
+                nn_server.panel('COM1', silent)
+        self.assertEqual(nn_server.panel('COM1', silent), {'available': False})
+        nn_server._panel_timeouts = 0
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
