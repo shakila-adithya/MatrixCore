@@ -1,5 +1,5 @@
 (() => {
-  // ---- The network: 4 inputs -> 4 hidden (ReLU) -> 2 outputs -------------
+  // ---- The network: 4 inputs -> 4 hidden neurons (ReLU) -> 2 outputs ------
   // Both weight matrices are padded to 4x4, the size MatrixCore works on.
   const W1 = [
     [ 2, -1,  0,  1],
@@ -13,21 +13,24 @@
     [ 0,  0,  0,  0],
     [ 0,  0,  0,  0],
   ];
-  const OUT_NAMES = ["A", "B"];
+  const weights = [W1, W2];
+  const CLASSES = ["A", "B"];
   const x = [3, 1, -2, 2];
 
   const matVec = (W, v) => W.map(row => row.reduce((s, w, i) => s + w * v[i], 0));
   const relu = v => Math.max(0, v);
+  const fmt = n => (n < 0 ? `(−${-n})` : `${n}`);
+  const minus = n => (n < 0 ? `−${-n}` : `${n}`);
+  const nameOf = (L, j) => (L === 0 ? `Neuron ${j + 1}` : `Class ${CLASSES[j]}`);
 
-  // ---- Layout ------------------------------------------------------------
+  // ---- Diagram -----------------------------------------------------------
   const NS = "http://www.w3.org/2000/svg";
-  const COL_X = [100, 320, 540];
-  const yIn  = i => 70 + i * 90;
-  const yHid = i => 70 + i * 90;
+  const COL_X = [140, 360, 560];
+  const yRow = i => 70 + i * 90;
   const yOut = i => 160 + i * 100;
   const pos = [
-    x.map((_, i) => [COL_X[0], yIn(i)]),
-    [0, 1, 2, 3].map(i => [COL_X[1], yHid(i)]),
+    x.map((_, i) => [COL_X[0], yRow(i)]),
+    [0, 1, 2, 3].map(i => [COL_X[1], yRow(i)]),
     [0, 1].map(i => [COL_X[2], yOut(i)]),
   ];
 
@@ -38,58 +41,50 @@
     parent.appendChild(n);
     return n;
   };
+  const label = (text, attrs) => { const t = el("text", attrs); t.textContent = text; return t; };
 
-  ["Input", "Hidden", "Output"].forEach((t, c) => {
-    const e = el("text", { x: COL_X[c], y: 28, "text-anchor": "middle", class: "colLabel" });
-    e.textContent = t;
-  });
+  ["Inputs", "Hidden layer", "Outputs"].forEach((t, c) =>
+    label(t, { x: COL_X[c], y: 26, "text-anchor": "middle", class: "colLabel" }));
 
-  // connections
   const lineGroup = el("g");
   const links = [[], []]; // links[layer][to][from]
-  const weights = [W1, W2];
   for (let L = 0; L < 2; L++) {
     pos[L + 1].forEach((to, j) => {
       links[L][j] = pos[L].map((from, i) => {
         const w = weights[L][j][i];
-        const ln = el("line", {
+        return el("line", {
           x1: from[0], y1: from[1], x2: to[0], y2: to[1],
           stroke: w >= 0 ? "var(--pos)" : "var(--neg)",
           "stroke-width": w === 0 ? 0 : 0.6 + Math.abs(w) * 0.9,
           "stroke-linecap": "round",
           opacity: 0.22,
         }, lineGroup);
-        return ln;
       });
     });
   }
 
-  // pulses live above lines, below nodes
   const pulseGroup = el("g");
 
-  // nodes
-  const nodes = pos.map((col, c) => col.map(([cx, cy]) => {
+  const nodes = pos.map(col => col.map(([cx, cy]) => {
     const g = el("g");
     el("circle", { cx, cy, r: 24, fill: "var(--paper)", stroke: "var(--ink)", "stroke-width": 1 }, g);
     const fill = el("circle", { cx, cy, r: 23, fill: "var(--pos)", "fill-opacity": 0 }, g);
-    const ring = el("circle", { cx, cy, r: 28, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, opacity: 0 }, g);
+    const ring = el("circle", { cx, cy, r: 29, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, opacity: 0 }, g);
     const txt = el("text", { x: cx, y: cy, class: "nodeVal" }, g);
     return { fill, ring, txt };
   }));
 
-  const outLabels = OUT_NAMES.map((n, i) => {
-    const t = el("text", { x: COL_X[2] + 40, y: yOut(i), class: "outLabel" });
-    t.textContent = "class " + n;
-    return t;
-  });
+  // names next to the nodes
+  pos[0].forEach(([cx, cy], i) => label(`Input ${i + 1}`, { x: cx - 36, y: cy, "text-anchor": "end", class: "tag" }));
+  pos[1].forEach(([cx, cy], i) => label(`Neuron ${i + 1}`, { x: cx, y: cy + 40, "text-anchor": "middle", class: "tag" }));
+  const outTags = pos[2].map(([cx, cy], i) => label(`Class ${CLASSES[i]}`, { x: cx + 38, y: cy, class: "tag" }));
 
-  // ---- Display state -----------------------------------------------------
   const SCALE = [4, 12, 30];
   function showNode(c, i, value, visible = true) {
     const n = nodes[c][i];
     if (!visible) { n.txt.textContent = ""; n.fill.setAttribute("fill-opacity", 0); return; }
     const v = Math.round(value);
-    n.txt.textContent = v;
+    n.txt.textContent = minus(v);
     n.fill.setAttribute("fill", v < 0 ? "var(--neg)" : "var(--pos)");
     n.fill.setAttribute("fill-opacity", Math.min(0.85, Math.abs(v) / SCALE[c] * 0.85));
   }
@@ -99,39 +94,56 @@
     nodes[1].forEach((_, i) => showNode(1, i, 0, false));
     nodes[2].forEach((_, i) => showNode(2, i, 0, false));
     nodes[2].forEach(n => n.ring.setAttribute("opacity", 0));
-    outLabels.forEach(t => t.classList.remove("win"));
+    outTags.forEach(t => t.classList.remove("win"));
     links.flat(2).forEach(l => l.setAttribute("opacity", 0.22));
     pulseGroup.replaceChildren();
   }
 
   // ---- Side panel --------------------------------------------------------
   const $ = id => document.getElementById(id);
-  const sign = n => (n < 0 ? `(${n})` : `${n}`);
-
-  function drawMatrix(W, v, activeRow, dimRows = []) {
-    const m = $("matrix");
-    m.replaceChildren();
-    W.forEach((row, r) => row.forEach(w => {
-      const d = document.createElement("div");
-      d.textContent = w;
-      d.className = [
-        r === activeRow ? "on" : "",
-        dimRows.includes(r) ? "dim" : (w > 0 ? "pos" : w < 0 ? "neg" : "dim"),
-      ].join(" ");
-      m.appendChild(d);
-    }));
-    const vec = $("vector");
-    vec.replaceChildren();
-    v.forEach(a => {
-      const d = document.createElement("div");
-      d.textContent = a;
-      vec.appendChild(d);
-    });
-  }
-
   const say = t => { $("say").textContent = t; };
   const title = t => { $("layerTitle").textContent = t; };
   const note = t => { $("note").textContent = t; };
+
+  function markStep(active) {
+    [...$("steps").children].forEach((li, i) => {
+      li.className = i < active ? "done" : i === active ? "active" : "";
+    });
+  }
+
+  function cell(text, cls = "") {
+    const d = document.createElement("div");
+    d.textContent = text;
+    d.className = cls;
+    return d;
+  }
+
+  // Draws  weights × vector = result.  res[i] may be null (not computed yet).
+  function drawEquation({ W, v, res, row = -1, padRows = [], names }) {
+    $("capW").textContent = names.w;
+    $("capX").textContent = names.x;
+    $("capZ").textContent = names.z;
+
+    const m = $("matrix"); m.replaceChildren();
+    W.forEach((r, ri) => r.forEach(w => {
+      const tone = padRows.includes(ri) || w === 0 ? "dim" : w > 0 ? "pos" : "neg";
+      m.appendChild(cell(minus(w), tone + (ri === row ? " on" : "")));
+    }));
+
+    const vec = $("vector"); vec.replaceChildren();
+    v.forEach((a, i) => vec.appendChild(cell(minus(a), (i < 0 ? "" : "") + (a < 0 ? "neg" : ""))));
+
+    const out = $("result"); out.replaceChildren();
+    res.forEach((a, i) => {
+      const dim = padRows.includes(i);
+      const cls = (a === null ? "dim" : dim ? "dim" : a < 0 ? "neg" : "") + (i === row ? " on" : "");
+      out.appendChild(cell(a === null ? "·" : minus(a), cls));
+    });
+  }
+
+  const NAMES1 = { w: "Layer 1 weights", x: "Inputs", z: "Neurons" };
+  const NAMES2 = { w: "Layer 2 weights", x: "Neurons", z: "Scores" };
+  const EMPTY = [null, null, null, null];
 
   // ---- Timing helpers (pausable, cancellable) -----------------------------
   let runId = 0;
@@ -157,74 +169,81 @@
   }
   const wait = (ms, id) => tween(ms, () => {}, id);
 
-  // ---- The stages --------------------------------------------------------
-  let h = [];       // hidden pre-activation
-  let y = [];       // output
+  // ---- Stages ------------------------------------------------------------
+  let h = [];  // hidden values before ReLU
+  let y = [];  // output scores
 
   function pulse(from, to, color) {
     const c = el("circle", { r: 4, fill: color, cx: from[0], cy: from[1] }, pulseGroup);
-    return { c, move: t => {
+    return t => {
       c.setAttribute("cx", from[0] + (to[0] - from[0]) * t);
       c.setAttribute("cy", from[1] + (to[1] - from[1]) * t);
-    }};
+    };
   }
 
   async function multiplyLayer(L, input, id) {
     const W = weights[L];
-    const count = pos[L + 1].length;
-    const result = [];
-    for (let j = 0; j < count; j++) {
-      drawMatrix(W, input, j, L === 1 ? [2, 3] : []);
-      const terms = W[j].map((w, i) => `${sign(w)}×${sign(input[i])}`).join(" + ");
+    const names = L === 0 ? NAMES1 : NAMES2;
+    const pad = L === 1 ? [2, 3] : [];
+    const res = [null, null, null, null];
+    if (L === 1) { res[2] = 0; res[3] = 0; }
+
+    for (let j = 0; j < pos[L + 1].length; j++) {
       const total = W[j].reduce((s, w, i) => s + w * input[i], 0);
-      say(`${L === 0 ? "h" : "y"}${j + 1} = ${terms}\n    = ${total}`);
+      const terms = W[j].map((w, i) => `${fmt(w)}×${fmt(input[i])}`).join(" + ");
+      say(`${nameOf(L, j)}\n= ${terms}\n= ${minus(total)}`);
+      drawEquation({ W, v: input, res, row: j, padRows: pad, names });
 
       links[L][j].forEach(l => l.setAttribute("opacity", 0.9));
-      const ps = W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], w >= 0 ? "var(--pos)" : "var(--neg)"));
-      await tween(650, t => {
-        ps.forEach(p => p.move(t));
-      }, id);
+      const moves = W[j].map((w, i) => pulse(pos[L][i], pos[L + 1][j], w >= 0 ? "var(--pos)" : "var(--neg)"));
+      await tween(650, t => moves.forEach(m => m(t)), id);
       pulseGroup.replaceChildren();
       await tween(350, t => showNode(L + 1, j, total * t), id);
       links[L][j].forEach(l => l.setAttribute("opacity", 0.22));
-      result.push(total);
+
+      res[j] = total;
+      drawEquation({ W, v: input, res, row: -1, padRows: pad, names });
     }
-    return result;
+    return res.slice(0, pos[L + 1].length);
   }
 
   const stages = [
     async id => {
-      title("Layer 1 · W₁ × x");
-      note("One row of W times the input vector gives one hidden neuron.");
+      markStep(0);
+      title("Layer 1: multiply");
+      note("Each row of weights is multiplied with the inputs and added up. That gives one neuron.");
       h = await multiplyLayer(0, x, id);
     },
     async id => {
-      title("ReLU");
-      drawMatrix(W1, x, -1);
-      const neg = h.map((v, i) => v < 0 ? i + 1 : null).filter(Boolean);
+      markStep(1);
+      title("ReLU: drop negatives");
+      const neg = h.map((v, i) => (v < 0 ? i + 1 : null)).filter(Boolean);
       say(neg.length
-        ? `Negative values become 0:\n    h${neg.join(", h")} → 0`
-        : "All values are positive, so nothing changes.");
-      note("ReLU keeps positive numbers and sets negative ones to zero.");
-      await tween(900, t => h.forEach((v, i) => {
-        if (v < 0) showNode(1, i, v * (1 - t));
-      }), id);
+        ? `Neuron ${neg.join(" and ")} came out negative,\nso ${neg.length > 1 ? "they become" : "it becomes"} 0.\nThe rest are kept as they are.`
+        : "Every neuron is positive,\nso nothing changes.");
+      note("ReLU switches off any neuron with a negative value. Only active neurons pass information on.");
+      drawEquation({ W: W1, v: x, res: h, padRows: [], names: NAMES1 });
+      await wait(600, id);
+      await tween(900, t => h.forEach((v, i) => { if (v < 0) showNode(1, i, v * (1 - t)); }), id);
+      drawEquation({ W: W1, v: x, res: h.map(relu), padRows: [], names: NAMES1 });
     },
     async id => {
-      title("Layer 2 · W₂ × h");
-      note("Only 2 outputs are needed, so two rows of W₂ are zero padding for the 4×4 engine.");
-      const hr = h.map(relu);
-      y = await multiplyLayer(1, hr, id);
+      markStep(2);
+      title("Layer 2: multiply");
+      note("Same idea again. Only 2 scores are needed, so the last two rows are zero padding to fill the 4×4 matrix.");
+      y = await multiplyLayer(1, h.map(relu), id);
     },
     async id => {
-      title("Result");
+      markStep(3);
+      title("Result: pick the winner");
       const win = y[0] >= y[1] ? 0 : 1;
-      drawMatrix(W2, h.map(relu), -1, [2, 3]);
-      say(`Class ${OUT_NAMES[win]} scores highest\n    (${y[0]} vs ${y[1]})`);
-      note("Change an input below to see the result move.");
+      say(`Class A scores ${minus(y[0])}.\nClass B scores ${minus(y[1])}.\nClass ${CLASSES[win]} is higher, so the network picks ${CLASSES[win]}.`);
+      note("Change an input value below and watch the answer move.");
+      drawEquation({ W: W2, v: h.map(relu), res: [y[0], y[1], 0, 0], padRows: [2, 3], names: NAMES2 });
       nodes[2][win].ring.setAttribute("opacity", 1);
-      outLabels[win].classList.add("win");
+      outTags[win].classList.add("win");
       await wait(300, id);
+      markStep(4);
     },
   ];
 
@@ -233,7 +252,7 @@
   let busy = false;
 
   function setButtons() {
-    $("play").textContent = busy && !paused ? "Pause" : (busy && paused ? "Resume" : "Play");
+    $("play").textContent = busy ? (paused ? "Resume" : "Pause") : "Play";
     $("step").disabled = busy;
   }
 
@@ -257,10 +276,11 @@
   function reset() {
     runId++; busy = false; paused = false; stage = 0;
     resetView();
+    markStep(-1);
     title("Ready");
-    say("Press play, or step through one layer at a time.");
-    note("");
-    drawMatrix(W1, x, -1);
+    say("Press Play to send the four input\nvalues through the network.");
+    note("Or use Next step to go one stage at a time.");
+    drawEquation({ W: W1, v: x, res: EMPTY, names: NAMES1 });
     setButtons();
   }
 
@@ -277,8 +297,6 @@
   $("reset").onclick = reset;
 
   // ---- Optional check against the Python server (CPU or FPGA) ------------
-  // On file:// or without the server this fails quietly and the page keeps
-  // using the in-browser maths above.
   let checkId = 0;
   async function checkBackend() {
     const mine = ++checkId;
@@ -304,12 +322,13 @@
   let rerun;
   x.forEach((v, i) => {
     const lab = document.createElement("label");
-    lab.innerHTML = `x${i + 1} = <span>${v}</span>`;
+    lab.innerHTML = `<div class="row">Input ${i + 1} <span>${minus(v)}</span></div>`;
     const r = document.createElement("input");
     r.type = "range"; r.min = -4; r.max = 4; r.step = 1; r.value = v;
+    r.setAttribute("aria-label", `Input ${i + 1}`);
     r.oninput = () => {
       x[i] = +r.value;
-      lab.querySelector("span").textContent = r.value;
+      lab.querySelector("span").textContent = minus(x[i]);
       reset();
       checkBackend();
       clearTimeout(rerun);

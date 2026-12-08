@@ -3,41 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MatrixCore · a tiny neural network</title>
+<title>MatrixCore · How a neural network thinks</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
-    <h1>A tiny neural network <span id="badge" class="badge">computed in browser</span></h1>
-    <p>Each layer is one matrix multiplication followed by ReLU. That multiplication is the job MatrixCore does.</p>
+    <div class="titleRow">
+      <h1>How a neural network thinks</h1>
+      <span id="badge" class="badge">computed in browser</span>
+    </div>
+    <p>Four numbers go in and two scores come out. Each layer is a matrix multiplication, the same job MatrixCore does in hardware.</p>
   </header>
 
   <section class="stage">
-    <svg id="net" viewBox="0 0 640 420" role="img" aria-label="Neural network with 4 inputs, 4 hidden neurons and 2 outputs"></svg>
+    <div class="card diagram">
+      <svg id="net" viewBox="0 0 680 420" role="img" aria-label="Network with 4 inputs, 4 hidden neurons and 2 outputs"></svg>
+      <ul class="legend">
+        <li><i class="swatch pos"></i>Boosts the next neuron</li>
+        <li><i class="swatch neg"></i>Reduces it</li>
+        <li>Thicker line = stronger</li>
+      </ul>
+    </div>
 
-    <aside>
+    <aside class="card">
+      <ol id="steps" class="steps">
+        <li>Layer 1: multiply</li>
+        <li>ReLU: drop negatives</li>
+        <li>Layer 2: multiply</li>
+        <li>Result: pick the winner</li>
+      </ol>
+
       <h2 id="layerTitle">Ready</h2>
-      <p id="say" class="say">Press play, or step through one layer at a time.</p>
-      <div class="matrixWrap">
-        <div id="matrix" class="matrix" aria-label="Weight matrix"></div>
-        <div class="times">×</div>
-        <div id="vector" class="matrix vector" aria-label="Input vector"></div>
+      <p id="say" class="say"></p>
+
+      <div class="equation">
+        <div class="block"><span class="cap" id="capW">Weights</span><div id="matrix" class="grid w" aria-label="Weight matrix"></div></div>
+        <span class="op">×</span>
+        <div class="block"><span class="cap" id="capX">Inputs</span><div id="vector" class="grid v" aria-label="Input values"></div></div>
+        <span class="op">=</span>
+        <div class="block"><span class="cap" id="capZ">Result</span><div id="result" class="grid v" aria-label="Result values"></div></div>
       </div>
       <p id="note" class="note"></p>
     </aside>
   </section>
 
   <section class="controls">
-    <div class="buttons">
-      <button id="play">Play</button>
-      <button id="step" class="ghost">Step</button>
-      <button id="reset" class="ghost">Reset</button>
-      <label class="speed">Speed
-        <input id="speed" type="range" min="0.5" max="2.5" step="0.1" value="1">
-      </label>
+    <div class="group">
+      <span class="groupLabel">Playback</span>
+      <div class="buttons">
+        <button id="play">Play</button>
+        <button id="step" class="ghost">Next step</button>
+        <button id="reset" class="ghost">Reset</button>
+        <label class="speed">Speed <input id="speed" type="range" min="0.5" max="2.5" step="0.1" value="1"></label>
+      </div>
     </div>
-    <div id="inputs" class="inputs"></div>
+    <div class="group">
+      <span class="groupLabel">Input values <em>(drag to change)</em></span>
+      <div id="inputs" class="inputs"></div>
+    </div>
   </section>
 </main>
 <script src="app.js"></script>
