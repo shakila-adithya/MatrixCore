@@ -254,8 +254,6 @@ header p { margin-bottom: 8px; }
 /* ---- two modes ---- */
 [hidden] { display: none !important; }
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.modes { margin-left: 6px; }
-.modes button { padding: 5px 14px; }
 .engine { margin-left: auto; }
 .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 
@@ -276,6 +274,3 @@ header p { margin-bottom: 8px; }
 #netNote { margin-left: auto; font-family: var(--mono); }
 #noteB.bad { color: var(--neg); }
 
-.introRow { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
-.introRow p { flex: 1 1 auto; }
-.modes { margin: 2px 0 0; flex: none; }

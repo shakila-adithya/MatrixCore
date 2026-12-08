@@ -150,7 +150,7 @@ python software/training/train_on_fpga.py --port COM5
 
 The script starts training, prints the epoch counter, shows how many flowers the chip got right (training and test), reads the learned weights back, classifies the made-up flower 6.1, 2.8, 4.6, 1.4 cm, and ends with `PASS: the chip trained itself and matches the Python model exactly`. It takes about a second. Use `--seed` to start from different random weights (the result then differs, and is compared with the model for that seed).
 
-**The web page for Mode B** is the same page with a mode switch (top right). Start the training server, open http://localhost:8000, and use the buttons:
+**The web page for Mode B** is the same page, opened in training mode by its own server. Start the training server, open http://localhost:8000, and use the buttons:
 
 ```bash
 python software/training/training_server.py                # Python model of the chip
@@ -161,7 +161,7 @@ python software/training/training_server.py --port COM5    # the real board (tra
 - The network diagram starts with dashed lines (no weights yet), shows the random start, then **morphs into the weights the chip learned**. Green lines boost the next neuron, orange ones reduce it, thicker means stronger.
 - The sliders and the **Typical ...** and **New flower** buttons then classify a flower with the trained weights. The hidden values, the three sums and the winning species appear on the diagram.
 - With the board, the weights are read back from the chip once it has stopped, and the badge says whether they are identical to the Python model. The weights cannot be read while the chip is learning, so during training you see the epoch count, not changing weights.
-- Each server serves the mode its bitstream belongs to. The tab for the other mode is greyed out with a hint on how to start its server.
+- There is no mode switch on the page: each server opens the mode its bitstream belongs to (`nn_server.py` for Mode A, `training_server.py` for Mode B).
 
 UART protocol (9-byte request `A5 7C | cmd | 4 bytes | xor`, answer `7C A5 | cmd | payload | xor`): `01` TRAIN (seed, epochs), `02` STATUS (working, epoch, train hits, test hits), `03` CLASSIFY (4 int8 measurements, answer: 3 sums and the species), `04` DUMP (the 84 bytes of learned weights), `FF` refusal (busy or not trained yet). Details are in the header of `rtl/training/trainer_controller.v`.
 

@@ -1,7 +1,8 @@
 (() => {
-  // ---- Mode switch and Mode B: the FPGA teaches itself the iris task ------------------
-  // The page asks the server which bitstream it is talking to (GET /mode):
-  //   "inference" -> only "Run trained network" works     "training" -> only "Train on the FPGA"
+  // ---- Mode B: the FPGA teaches itself the iris task ----------------------------------
+  // The page asks the server which bitstream it is talking to (GET /mode) and opens the
+  // matching view: "inference" -> run the trained network, "training" -> train on the FPGA.
+  // There is no switch: the board holds one bitstream at a time, and each server serves one.
   // Training itself happens on the chip (or in the Python model of it). The page starts it,
   // shows the progress, draws the weights the chip learned, and asks it about flowers.
   const M = NN_MODEL;
@@ -16,7 +17,6 @@
   const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
 
   // ---- modes --------------------------------------------------------------------------
-  const tabs = [...document.querySelectorAll("#modeSeg button")];
   const intro = $("intro");
   const introA = intro.textContent;
   const introB = "A small neural network that the FPGA teaches itself. It starts from random weights and learns to tell three iris species apart from four measurements.";
@@ -32,9 +32,7 @@
     $("engineBox").hidden = v !== "A";
     $("stats").hidden = v !== "A";
     intro.textContent = v === "A" ? introA : introB;
-    tabs.forEach(b => b.classList.toggle("sel", b.dataset.view === v));
   }
-  tabs.forEach(b => { b.onclick = () => { if (!b.disabled) showView(b.dataset.view); }; });
 
   // ---- diagram ------------------------------------------------------------------------
   const NS = "http://www.w3.org/2000/svg";
@@ -341,13 +339,6 @@
       info = r.ok ? await r.json() : null;
     } catch (e) { info = null; }
     const training = info && info.mode === "training";
-    const other = { A: "To run the trained network, start software/inference/nn_server.py.",
-                    B: "To train on the FPGA, start software/training/training_server.py." };
-    tabs.forEach(b => {
-      const usable = b.dataset.view === "B" ? training : !training;
-      b.disabled = !usable;
-      b.title = usable ? "" : other[b.dataset.view];
-    });
     showView(training ? "B" : "A");
     $("badgeB").textContent = backendName();
     trainBtn.textContent = trainLabel();
