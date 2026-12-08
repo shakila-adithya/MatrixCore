@@ -1,0 +1,59 @@
+"""Tests for neuralcore_host. Run: python software/test_neuralcore_host.py"""
+import struct
+import unittest
+
+import neuralcore_host as nc
+
+
+def fake_response(hidden, scores, decision):
+    payload = struct.pack('<4i2iB', *hidden, *scores, decision)
+    return nc.RESPONSE_HEADER + payload + bytes([nc.checksum(payload)])
+
+
+class ReferenceModel(unittest.TestCase):
+    def test_rainy_day_takes_umbrella(self):
+        r = nc.reference([3, 2, -1, 1])
+        self.assertEqual(r['hidden'], [8, 5, 5, -9])
+        self.assertEqual(r['activated'], [8, 5, 5, 0])
+        self.assertEqual(r['scores'], [26, -26])
+        self.assertEqual(r['decision'], 0)
+
+    def test_sunny_day_leaves_umbrella(self):
+        r = nc.reference([-3, -2, 2, 0])
+        self.assertEqual(r['hidden'], [-8, -6, -3, 10])
+        self.assertEqual(r['scores'], [-20, 20])
+        self.assertEqual(r['decision'], 1)
+
+    def test_clamp_limits_hidden_values_to_int8(self):
+        self.assertEqual(nc.relu_clamp(-5), 0)
+        self.assertEqual(nc.relu_clamp(127), 127)
+        self.assertEqual(nc.relu_clamp(500), 127)
+
+    def test_rejects_bad_inputs(self):
+        for bad in ([1, 2, 3], [1, 2, 3, 128], [1, 2, 3, 1.5], 'abcd'):
+            with self.assertRaises(ValueError):
+                nc.reference(bad)
+
+
+class Packets(unittest.TestCase):
+    def test_request_layout(self):
+        pkt = nc.request([3, 2, -1, 1])
+        self.assertEqual(pkt, bytes([0xA5, 0x6B, 3, 2, 0xFF, 1, 3 ^ 2 ^ 0xFF ^ 1]))
+
+    def test_decode_round_trip(self):
+        r = nc.reference([3, 2, -1, 1])
+        got = nc.decode(fake_response(r['hidden'], r['scores'], r['decision']))
+        self.assertEqual(got, {k: r[k] for k in ('hidden', 'scores', 'decision')})
+
+    def test_decode_rejects_corruption(self):
+        good = fake_response([1, 2, 3, 4], [5, 6], 1)
+        with self.assertRaises(ValueError):
+            nc.decode(good[:-1])
+        with self.assertRaises(ValueError):
+            nc.decode(good[:-1] + bytes([good[-1] ^ 1]))
+        with self.assertRaises(ValueError):
+            nc.decode(b'\x00\x00' + good[2:])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

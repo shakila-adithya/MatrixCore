@@ -1,6 +1,6 @@
 # Source in the Vivado Tcl Console after opening MatrixCore.xpr.
 # Each test has assertions and a timeout. Review transcript for explicit PASS.
-foreach tb {tb_mac_pe tb_matrix_engines tb_matrixcore_uart} {
+foreach tb {tb_mac_pe tb_matrix_engines tb_relu_clamp tb_nn_inference_core tb_neuralcore_uart} {
     set_property top $tb [get_filesets sim_1]
     update_compile_order -fileset sim_1
     launch_simulation -simset sim_1 -mode behavioral

@@ -1,63 +1,124 @@
 # MatrixCore
 
-MatrixCore is an FPGA project for exploring how hardware architecture changes the way a matrix multiplication runs. It implements the same operation, `C = A × B`, in three ways on the Digilent Nexys A7-100T. A Python program sends matrices to the FPGA and checks the result against a CPU reference.
+MatrixCore is an FPGA project that runs a small neural network in hardware on the Digilent Nexys A7-100T. It is built on three interchangeable 4×4 matrix-multiplication engines, because every layer of a neural network is a matrix multiplication followed by an activation.
 
-How do you trade arithmetic hardware, clock cycles, and data movement when every design must produce the same answer? Matrix multiplication makes those choices easy to see. Each output cell is a dot product, and a designer can compute those dot products one at a time or distribute the work across an array.
+The demo question is **"Should I take an umbrella?"** Four weather readings go in. The FPGA multiplies them through two layers with a ReLU in between and answers with two scores and a decision. A Python program talks to the board over USB-UART, and an animated web page shows what is happening.
 
-## Three ways to compute the same product
-
-| Engine | How it works | Design choice |
-| --- | --- | --- |
-| **Sequential** | Reuses one multiply-accumulate unit across all output cells. | Shares arithmetic hardware and spends more cycles on each matrix. |
-| **Broadcast parallel** | Gives each output cell a multiply-accumulate unit and broadcasts the required row and column values each cycle. | Computes all output cells at once, with shared input signals feeding multiple units. |
-| **Systolic** | Passes input values between neighboring processing elements in a timed sequence. Each element keeps the running sum for one output cell. | Uses local connections and reuses input values as they travel through the array. |
-
-Each FPGA build selects one engine. All three share the same host interface, so the input matrices and expected results stay the same when switching between builds. The Verilog engines take a parameter for the square matrix size. The board interface uses fixed 4×4 matrices with signed 8-bit inputs and signed 32-bit results.
-
-## From Python to the FPGA and back
+## How the network runs on the board
 
 ```mermaid
 flowchart LR
-    A["Python host"] -->|"Matrices A and B over USB-UART"| B["FPGA UART controller"]
-    B --> C["Selected matrix engine"]
-    C -->|"Matrix C"| B
-    B -->|"Matrix C over USB-UART"| A
+    PC["PC: Python or browser"] -->|"4 inputs over USB-UART"| RX["uart_rx"]
+    RX --> CTL["nn_packet_controller"]
+    CTL --> CORE["nn_inference_core"]
+    CORE --> CTL
+    CTL --> TX["uart_tx"]
+    TX -->|"hidden values, scores, decision"| PC
+
+    subgraph CORE_BOX["Inside nn_inference_core"]
+        direction LR
+        L1["matrix engine<br/>W1 x inputs"] --> R["relu_clamp"] --> L2["matrix engine<br/>W2 x hidden"]
+    end
 ```
 
-The host sends one request at a time over the board's USB-UART connection at 115,200 baud. The controller checks the request checksum, starts the selected engine, and sends the resulting matrix back. The host validates the response and compares all 16 values with the CPU calculation. The UART round-trip includes serial transfer and host overhead. Core latency is measured separately in clock cycles.
+The two layers share **one** matrix engine, which is started twice: first with the layer 1 weights, then with the layer 2 weights. Between the runs, four `relu_clamp` blocks turn each negative value into 0 and limit the rest to 127 so they fit the engine's 8-bit inputs. The weights are constants built into the design.
 
-## Try the matrix operation
-
-From the repository root, run the bundled example with Python 3:
-
-```bash
-python software/matrixcore_host.py --input software/example.json
+```
+inputs (4 x int8) --> W1 x --> hidden (4 x int32) --> ReLU + clamp --> W2 x --> scores (2 x int32) --> decision
 ```
 
-This uses the CPU reference and needs only Python's standard library. To try different inputs, pass a JSON file with keys `A` and `B`. Each matrix must contain four rows of four integers from −128 to 127. Add `--relu` to clamp negative outputs to zero on the host, as in a simple integer neural-network layer.
+A vector is passed to the engine as column 0 of a 4×4 matrix, so one layer is exactly one 4×4 job. Layer 2 only needs two outputs, so its other two weight rows are zero padding.
 
-## Neural network demo
+### Matrix engines
 
-[web/](web/) holds an animated page, "Should I take an umbrella?", showing a tiny network (4 weather readings, 4 hidden neurons with ReLU, 2 choices). Each layer is one 4×4 matrix multiplication, the job MatrixCore does. Open `web/index.html` directly to compute in the browser. To compute each layer with the Python host instead, run:
+| Engine | How it works | Design choice |
+| --- | --- | --- |
+| **Sequential** (`ENGINE=0`) | Reuses one multiply-accumulate unit across all output cells. | Shares arithmetic hardware and spends more cycles. |
+| **Parallel** (`ENGINE=1`) | Gives each output cell its own multiply-accumulate unit and broadcasts the row and column values each cycle. | Computes all output cells at once. |
+| **Systolic** (`ENGINE=2`) | Passes input values between neighbouring processing elements in a timed sequence. | Uses local connections and reuses values as they travel through the array. |
 
-```bash
-python software/nn_server.py              # CPU reference
-python software/nn_server.py --port COM5  # on the FPGA, checked against the CPU
-```
+All three give identical results. The `ENGINE` parameter of `neuralcore_top` selects one for a build (default: systolic).
 
-Then open http://localhost:8000. A badge by the title shows where the numbers were computed and whether they match the browser's own calculation.
+## UART protocol
 
-## Build and explore
+The board listens at 115,200 baud, 8N1.
 
-- **Simulate the design.** From Bash with Icarus Verilog and Python 3 available, run `bash scripts/run_iverilog_regression.sh`. For the expanded UART regression, run `bash scripts/run_uart_verification.sh regression`.
-- **Create a Vivado project.** With Artix-7 device support installed, open the Vivado Tcl Console at the repository root and run `source scripts/create_project.tcl`. The default project uses the systolic engine. To select an engine from a shell with Vivado on the path, run `vivado -mode batch -source scripts/create_project.tcl -tclargs sequential`, using `sequential`, `parallel`, or `systolic`. Each project is created under `build/<engine>/`.
-- **Connect the host.** Once the board has been programmed, reset it, install the serial dependency with `python -m pip install -r software/requirements.txt`, and add `--port COM5` to the example command. Replace `COM5` with the board's serial port.
+| | Bytes | Content |
+| --- | --- | --- |
+| **Request** | 7 | `A5 6B`, four signed 8-bit inputs, XOR checksum of the four inputs |
+| **Response** | 28 | `6B A5`, then 4 hidden values (signed 32-bit little-endian, before ReLU), 2 scores (signed 32-bit little-endian), 1 decision byte, XOR checksum of those 25 payload bytes |
+
+The decision is 1 when score 1 is higher than score 0, otherwise 0. Bad requests get no answer. A wrong checksum, a framing error or a pause longer than 0.1 s inside a request lights the error LED and the board waits for a new header.
+
+LEDs: `LED[0]` busy, `LED[1]` last request succeeded, `LED[2]` last request failed.
 
 ## Repository guide
 
 | Location | What you'll find |
 | --- | --- |
-| [rtl/](rtl/) | Matrix engines, arithmetic modules, and the FPGA UART controller |
-| [software/](software/) | Python host and sample matrices |
-| [simulation/](simulation/) | SystemVerilog testbenches |
-| [scripts/](scripts/) and [constraints/](constraints/) | Build and simulation scripts, plus board pin and clock constraints |
+| [rtl/top/](rtl/top/) | `neuralcore_top.v`, the board top level |
+| [rtl/nn/](rtl/nn/) | The network: `nn_inference_core`, `nn_packet_controller`, `relu_clamp`, and the generated `nn_weights_rom` |
+| [rtl/engines/](rtl/engines/) | The three matrix engines, their parts, and `matrix_engine` (picks one by `ENGINE`) |
+| [rtl/arith/](rtl/arith/) | `mac_unit`, the multiply-accumulate cell |
+| [rtl/uart/](rtl/uart/) | `uart_rx` and `uart_tx` |
+| [simulation/](simulation/) | SystemVerilog testbenches and a software reference model of the network |
+| [software/](software/) | Python host, the demo server, and `nn_weights.json` (the weights) |
+| [web/](web/) | The animated demo page |
+| [scripts/](scripts/) and [constraints/](constraints/) | Build and test scripts, plus board pin and clock constraints |
+
+## Weights
+
+`software/nn_weights.json` is the single source of truth. After editing it, regenerate the Verilog constants:
+
+```bash
+python scripts/generate_nn_weights.py
+```
+
+This writes `rtl/nn/nn_weights_rom.v`. The test run fails if that file is out of date. Weights are signed 8-bit integers. The demo page keeps its own copy in `web/app.js`, and its badge shows a mismatch if the two differ.
+
+## Run it
+
+**Without the board.** The Python model computes exactly what the hardware does:
+
+```bash
+python software/neuralcore_host.py 3 2 -1 1        # four inputs in -128..127
+python software/nn_server.py                       # demo page at http://localhost:8000
+```
+
+**On the board.**
+
+1. Create the Vivado project (Artix-7 device support installed): `vivado -mode batch -source scripts/create_project.tcl -tclargs systolic` (or `sequential`, `parallel`). The project goes in `build/<engine>/` with `neuralcore_top` as the top.
+2. Build and program the bitstream, then press the board's reset button.
+3. Install the serial dependency: `python -m pip install -r software/requirements.txt`.
+4. Find the board's COM port, then run:
+
+```bash
+python software/neuralcore_host.py 3 2 -1 1 --port COM5
+python software/nn_server.py --port COM5
+```
+
+The host checks every answer against the CPU model. In the web page, a badge next to the title shows "computed on FPGA (full network)" and whether the numbers match the browser's own calculation.
+
+## Test
+
+From Bash with Icarus Verilog and Python 3 installed:
+
+```bash
+bash scripts/run_iverilog_regression.sh    # everything
+bash scripts/run_nn_verification.sh        # only the neural network suites
+```
+
+| Suite | What it checks |
+| --- | --- |
+| `tb_mac_pe`, `tb_matrix_engines`, `tb_matrix_advanced` | The MAC, processing element and all three engines |
+| `tb_uart_rx_advanced`, `tb_uart_tx_advanced` | The UART blocks |
+| `tb_relu_clamp` | ReLU and clamp, including the int32 extremes |
+| `tb_nn_inference_core` | The whole network against a software model, for all three engines: every input combination from −4 to 4 plus random full-range inputs |
+| `tb_neuralcore_uart` | The board top through its UART pins: valid requests, bad checksum, junk before the header, timeout, reset mid-answer, back-to-back requests |
+| `test_neuralcore_host.py` | The Python model and packet code |
+
+The Vivado build and the real board are not covered by these scripts.
+
+## Matrix-only host
+
+`software/matrixcore_host.py` is the earlier standalone tool for plain 4×4 matrix multiplication with a CPU reference. It does not talk to the current board design, which now runs the network. Run it on the CPU with `python software/matrixcore_host.py --input software/example.json`.

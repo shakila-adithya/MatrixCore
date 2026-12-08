@@ -318,7 +318,8 @@
       const h0 = matVec(W1, x);
       const y0 = matVec(W2, h0.map(relu)).slice(0, 2);
       const same = JSON.stringify(h0) === JSON.stringify(d.h) && JSON.stringify(y0) === JSON.stringify(d.y);
-      badge.textContent = `computed on ${d.backend.toUpperCase()} · ${same ? "matches" : "MISMATCH"}`;
+      const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
+      badge.textContent = `computed on ${where} · ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
     } catch (e) {
       if (mine !== checkId) return;

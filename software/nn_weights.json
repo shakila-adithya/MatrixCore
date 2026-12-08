@@ -1,0 +1,16 @@
+{
+  "_comment": "Single source of truth for the network weights. Run scripts/generate_nn_weights.py after editing. Values are signed int8.",
+  "inputs":  ["Cloud cover", "Humidity", "Temperature", "Wind"],
+  "hidden":  ["Rain clouds", "Damp air", "Stormy", "Nice day"],
+  "outputs": ["Take umbrella", "Leave it home"],
+  "layer1": [
+    [ 2,  1,  0,  0],
+    [ 0,  2, -1,  0],
+    [ 1,  0,  0,  2],
+    [-2, -1,  1,  0]
+  ],
+  "layer2": [
+    [ 2,  1,  1, -2],
+    [-2, -1, -1,  2]
+  ]
+}

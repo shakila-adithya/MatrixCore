@@ -1,53 +1,33 @@
 #!/usr/bin/env bash
-
+# Full regression: matrix engines, UART blocks, neural network, Python samples.
+#
+#   bash scripts/run_iverilog_regression.sh
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-
-BUILD="build/iverilog"
-LOG="reports/verification/regression/$(date +%Y%m%d_%H%M%S)"
-
-mkdir -p "$BUILD" "$LOG"
-
-run_test() {
-    local name="$1"
-    local expected="$2"
-
-    echo "========================================"
-    echo "Running $name"
-    echo "========================================"
-
-    iverilog -g2012 -Wall \
-        -s "$name" \
-        -o "$BUILD/$name.vvp" \
-        rtl/*.v \
-        "simulation/$name.sv" \
-        2>&1 | tee "$LOG/${name}_compile.log"
-
-    vvp "$BUILD/$name.vvp" \
-        2>&1 | tee "$LOG/${name}.log"
-
-    grep -Fxq "$expected" "$LOG/${name}.log"
-
-    echo "PASS: $name"
-}
+SUITE=regression
+source "$(dirname "$0")/lib_sim.sh"
 
 echo "MatrixCore Automated Regression"
 
+# Matrix engines and arithmetic
 run_test tb_mac_pe \
     "MAC AND PE TESTS PASSED"
 
 run_test tb_matrix_engines \
     "ALL MATRIX ENGINE TESTS PASSED"
 
-run_test tb_matrixcore_uart \
-    "UART INTEGRATION TEST PASSED"
-
 run_test tb_matrix_advanced \
     "ALL ADVANCED MATRIX TESTS PASSED: 63 completed jobs, 27 reset aborts"
 
-echo "Running Python reference test"
+# UART blocks
+run_test tb_uart_tx_advanced \
+    "ALL UART TX ADVANCED TESTS PASSED: 512 byte frames, 2 reset recovery frames"
 
+run_test tb_uart_rx_advanced \
+    "ALL UART RX ADVANCED TESTS PASSED: 528 valid frames, 4 framing errors, 2 false starts, 2 reset aborts"
+
+# Matrix-only Python host (kept as a standalone tool)
+echo "Running Python matrix reference test"
 python3 software/matrixcore_host.py \
     --input software/example.json --relu \
     2>&1 | tee "$LOG/python_reference.log"
@@ -62,9 +42,11 @@ grep -Fxq \
 
 echo "PASS: Python reference and ReLU"
 
+# Neural network
+bash scripts/run_nn_verification.sh
+
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "RTL test suites: 4/4"
-echo "Python reference sample: PASS"
+echo "Matrix and UART suites: 5/5, neural network suites: 3/3"
 echo "Logs: $LOG"
 echo "========================================"

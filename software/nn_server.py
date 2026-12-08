@@ -1,7 +1,8 @@
-"""Serve the neural network demo and run its matrix multiplications on MatrixCore.
+"""Serve the neural network demo page and answer its /forward requests.
 
-Without --port the CPU reference is used. With --port (e.g. COM5) every layer is
-sent to the FPGA over UART and checked against the CPU reference.
+Without --port the CPU model is used. With --port (e.g. COM5) each request is
+sent to the FPGA, which runs the whole network by itself, and the answer is
+checked against the CPU model.
 """
 import argparse
 import json
@@ -10,33 +11,25 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import matrixcore_host as mc  # noqa: E402
+import neuralcore_host as nc  # noqa: E402
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
-
-# Same weights as web/app.js, padded to the 4x4 size the engine works on.
-W1 = [[2, 1, 0, 0], [0, 2, -1, 0], [1, 0, 0, 2], [-2, -1, 1, 0]]
-W2 = [[2, 1, 1, -2], [-2, -1, -1, 2], [0, 0, 0, 0], [0, 0, 0, 0]]
-
-
-def layer(port, weights, vec):
-    """weights x vec as one 4x4 job: the vector sits in column 0 of matrix B."""
-    b = [[v, 0, 0, 0] for v in vec]
-    expected = mc.reference(weights, b)
-    result = expected
-    if port:
-        result, _ = mc.transact(port, weights, b)
-        if result != expected:
-            raise RuntimeError('FPGA result differs from CPU reference')
-    return [row[0] for row in result]
+COMPARED = ('hidden', 'scores', 'decision')
 
 
 def forward(port, x):
-    if not isinstance(x, list) or len(x) != 4:
-        raise ValueError('x must be a list of 4 integers')
-    h = layer(port, W1, x)
-    y = layer(port, W2, [max(0, v) for v in h])
-    return {'h': h, 'y': y[:2], 'backend': 'fpga' if port else 'cpu'}
+    expected = nc.reference(x)
+    result = expected
+    if port:
+        result, _ = nc.transact(port, x)
+        if any(result[k] != expected[k] for k in COMPARED):
+            raise RuntimeError('FPGA result differs from CPU model')
+    return {
+        'h': result['hidden'],
+        'y': result['scores'],
+        'decision': result['decision'],
+        'backend': 'fpga' if port else 'cpu',
+    }
 
 
 def make_handler(port):
@@ -71,7 +64,8 @@ def main():
     p.add_argument('--http', type=int, default=8000, help='HTTP port (default 8000)')
     args = p.parse_args()
     srv = ThreadingHTTPServer(('127.0.0.1', args.http), make_handler(args.port))
-    print(f'Demo at http://localhost:{args.http}  (computing on {"FPGA " + args.port if args.port else "CPU"})')
+    where = f'FPGA {args.port}' if args.port else 'CPU'
+    print(f'Demo at http://localhost:{args.http}  (computing on {where})')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
