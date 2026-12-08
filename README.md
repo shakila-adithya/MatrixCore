@@ -36,6 +36,17 @@ python software/matrixcore_host.py --input software/example.json
 
 This uses the CPU reference and needs only Python's standard library. To try different inputs, pass a JSON file with keys `A` and `B`. Each matrix must contain four rows of four integers from −128 to 127. Add `--relu` to clamp negative outputs to zero on the host, as in a simple integer neural-network layer.
 
+## Neural network demo
+
+[web/](web/) holds an animated page showing a tiny network (4 inputs, 4 hidden neurons with ReLU, 2 outputs). Each layer is one 4×4 matrix multiplication, the job MatrixCore does. Open `web/index.html` directly to compute in the browser. To compute each layer with the Python host instead, run:
+
+```bash
+python software/nn_server.py              # CPU reference
+python software/nn_server.py --port COM5  # on the FPGA, checked against the CPU
+```
+
+Then open http://localhost:8000. A badge by the title shows where the numbers were computed and whether they match the browser's own calculation.
+
 ## Build and explore
 
 - **Simulate the design.** From Bash with Icarus Verilog and Python 3 available, run `bash scripts/run_iverilog_regression.sh`. For the expanded UART regression, run `bash scripts/run_uart_verification.sh regression`.

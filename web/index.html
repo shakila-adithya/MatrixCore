@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MatrixCore · a tiny neural network</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>A tiny neural network <span id="badge" class="badge">computed in browser</span></h1>
+    <p>Each layer is one matrix multiplication followed by ReLU. That multiplication is the job MatrixCore does.</p>
+  </header>
+
+  <section class="stage">
+    <svg id="net" viewBox="0 0 640 420" role="img" aria-label="Neural network with 4 inputs, 4 hidden neurons and 2 outputs"></svg>
+
+    <aside>
+      <h2 id="layerTitle">Ready</h2>
+      <p id="say" class="say">Press play, or step through one layer at a time.</p>
+      <div class="matrixWrap">
+        <div id="matrix" class="matrix" aria-label="Weight matrix"></div>
+        <div class="times">×</div>
+        <div id="vector" class="matrix vector" aria-label="Input vector"></div>
+      </div>
+      <p id="note" class="note"></p>
+    </aside>
+  </section>
+
+  <section class="controls">
+    <div class="buttons">
+      <button id="play">Play</button>
+      <button id="step" class="ghost">Step</button>
+      <button id="reset" class="ghost">Reset</button>
+      <label class="speed">Speed
+        <input id="speed" type="range" min="0.5" max="2.5" step="0.1" value="1">
+      </label>
+    </div>
+    <div id="inputs" class="inputs"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
