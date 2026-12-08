@@ -22,7 +22,7 @@ body {
   line-height: 1.5;
 }
 
-main { max-width: 1120px; margin: 0 auto; padding: 40px 28px 48px; }
+main { max-width: 1400px; margin: 0 auto; padding: 40px 28px 48px; }
 
 /* ---- header ---- */
 .titleRow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
@@ -185,4 +185,27 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--pos); outli
 @media (max-width: 880px) {
   .stage { grid-template-columns: 1fr; }
   .equation { margin-top: 0; }
+}
+
+/* ---- fit the whole page in one screen, no scrolling ---- */
+:root { --cell: clamp(26px, 5vh, 40px); }
+html, body { height: 100%; }
+body { overflow: hidden; }
+main { height: 100vh; display: flex; flex-direction: column; padding: 20px 28px 16px; }
+header p { margin: 4px 0 14px; }
+.stage { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.diagram { min-height: 0; }
+#net { flex: 1 1 0; min-height: 0; height: 0; }
+aside { min-height: 0; overflow: hidden; padding-top: clamp(14px, 2.4vh, 22px); }
+.steps { margin-bottom: clamp(10px, 2.4vh, 22px); gap: clamp(2px, 0.7vh, 6px); }
+.say { margin-bottom: clamp(8px, 2vh, 18px); }
+.note { margin-top: clamp(8px, 1.6vh, 16px); min-height: 0; }
+.controls { margin-top: 14px; padding-top: 12px; }
+.buttons { height: 44px; }
+
+@media (max-width: 880px), (max-height: 520px) {
+  body { overflow: auto; }
+  main { height: auto; }
+  .stage { grid-template-rows: none; }
+  #net { height: auto; }
 }
