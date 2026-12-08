@@ -456,9 +456,16 @@
   });
 
   const acc = M.accuracy;
-  $("accuracy").textContent =
-    `Trained on the classic 150-flower iris data set. On ${acc.test_size} flowers it never saw, the int8 network got ` +
-    `${(acc.int8_test * 100).toFixed(1)}% right (${(acc.cross_validation_int8 * 100).toFixed(1)}% in 5-fold cross-validation).`;
+  const pct = v => `${(v * 100).toFixed(1)}%`;
+  [
+    [`${M.accuracy.test_size * 5}`, "flowers in the data set"],
+    [pct(acc.int8_test), `correct on ${acc.test_size} unseen flowers`],
+    [pct(acc.cross_validation_int8), "5-fold cross-validation"],
+  ].forEach(([value, text]) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<b>${value}</b> ${text}`;
+    $("stats").appendChild(li);
+  });
 
   reset();
   checkBackend();
