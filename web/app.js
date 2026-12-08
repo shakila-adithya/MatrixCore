@@ -457,11 +457,12 @@
 
   const acc = M.accuracy;
   const pct = v => `${(v * 100).toFixed(1)}%`;
-  [
+  // A model made by the training server brings its own chips (see loader.js).
+  (M.stats || [
     [`${M.accuracy.test_size * 5}`, "flowers in the data set"],
     [pct(acc.int8_test), `correct on ${acc.test_size} unseen flowers`],
     [pct(acc.cross_validation_int8), "5-fold cross-validation"],
-  ].forEach(([value, text]) => {
+  ]).forEach(([value, text]) => {
     const li = document.createElement("li");
     li.innerHTML = `<b>${value}</b> ${text}`;
     $("stats").appendChild(li);

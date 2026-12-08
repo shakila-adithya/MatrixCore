@@ -104,6 +104,17 @@ class ModelBackend(unittest.TestCase):
             self.service.classify([0, 0, 0, 0])
         wait_for(self.service, 'done')
 
+    def test_trained_model_for_the_systolic_view(self):
+        with self.assertRaisesRegex(ValueError, 'train the network first'):
+            self.service.trained_model()
+        self.service.start(0xACE1, 100)
+        wait_for(self.service, 'done')
+        m = self.service.trained_model()
+        self.assertEqual(len(m['layer1']['weights']), 4)
+        self.assertEqual(len(m['layer2']['weights']), 3)
+        self.assertEqual(len(m['stats']), 3)
+        self.assertEqual(m['features'], srv.nc.load_model()['features'])
+
     def test_a_new_training_replaces_the_old_network(self):
         self.service.start(0xACE1, 20)
         a = wait_for(self.service, 'done')['net']
@@ -195,6 +206,8 @@ class Http(unittest.TestCase):
 
     def test_endpoints(self):
         self.assertEqual(self.get('/mode'), {'mode': 'training', 'backend': 'cpu'})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.get('/trained_model')
         code, body = self.post('/classify', {'x': [0, 0, 0, 0]})
         self.assertEqual(code, 400)
         self.assertIn('train the network first', body['error'])
@@ -205,6 +218,8 @@ class Http(unittest.TestCase):
         code, body = self.post('/classify', {'x': [9, -18, 15, 8]})
         self.assertEqual((code, body['decision']), (200, 1))
         self.assertEqual(self.post('/train', {'seed': 0, 'epochs': 5})[0], 400)
+        tm = self.get('/trained_model')
+        self.assertEqual(len(tm['layer2']['weights']), 3)
         self.assertEqual(self.post('/nothing', {})[0], 404)
 
     def test_the_page_is_served(self):

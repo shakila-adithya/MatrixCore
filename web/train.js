@@ -266,6 +266,9 @@
     const b = $("badgeB");
     if (st.matches === true) { b.textContent = "computed on FPGA · weights match the model"; b.className = "badge ok"; }
     else if (st.matches === false) { b.textContent = "computed on FPGA · MISMATCH with the model"; b.className = "badge bad"; }
+    watch.classList.remove("disabled");
+    watch.removeAttribute("aria-disabled");
+    watch.title = "The learned weights, converted to 8 bit, in the systolic animation";
     markStep(2);
     title("Trained");
     say(`The chip got ${st.test_hits} of ${st.test_total} new flowers right.\nThe lines now show what it learned.`);
@@ -295,6 +298,7 @@
   }
 
   const trainBtn = $("trainBtn");
+  const watch = $("watchBtn");
   const trainLabel = () => (info && info.backend === "fpga" ? "Train on the FPGA" : "Train (Python model)");
 
   trainBtn.onclick = async () => {
@@ -303,6 +307,7 @@
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
     trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId;
+    watch.classList.add("disabled"); watch.setAttribute("aria-disabled", "true"); watch.title = "Train first";
     resetNodes(); drawBlank();
     $("trainHits").textContent = "–"; $("testHits").textContent = "–";
     $("badgeB").className = "badge";

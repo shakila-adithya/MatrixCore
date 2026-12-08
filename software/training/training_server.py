@@ -8,6 +8,8 @@ Requests the page makes:
     POST /train      {"seed": 44257, "epochs": 100}   start training from random weights
     GET  /status     progress, accuracy, and the weights before and after training
     POST /classify   {"x": [4 int8]}                  run the trained network on a flower
+    GET  /trained_model  the learned weights converted to 8-bit, in Mode 1's model format, so the
+                     page can show them in the systolic animation (open /?trained)
 
 Without --port the Python integer model of the chip does the work (same arithmetic, proven
 bit for bit against the Verilog in simulation). With --port every step runs on the board, and
@@ -23,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_on_fpga as host  # noqa: E402
+import quantise_for_inference as quant  # noqa: E402
 
 fp, nc = host.fp, host.nc
 WEB = Path(__file__).resolve().parents[2] / 'web'
@@ -110,6 +113,16 @@ class TrainingService:
         self._set(train_hits=status['train_hits'], test_hits=status['test_hits'], net=copy_net(learned),
                   matches=(learned == expected), phase='done')
 
+    def trained_model(self):
+        """The learned weights as a Mode 1 model (8-bit), plus how well the conversion went."""
+        with self.lock:
+            net = self.net if self.state['phase'] == 'done' else None
+        if net is None:
+            raise ValueError('train the network first')
+        model, report = quant.quantise(net, self.split, self.model)
+        model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
+        return model
+
     def classify(self, x):
         nc.validate(x)
         if self.state['phase'] == 'running':
@@ -148,6 +161,11 @@ def make_handler(service):
                 return self._send(200, {'mode': 'training', 'backend': service.backend})
             if self.path == '/status':
                 return self._send(200, service.status())
+            if self.path == '/trained_model':
+                try:
+                    return self._send(200, service.trained_model())
+                except ValueError as e:
+                    return self._send(400, {'error': str(e)})
             super().do_GET()
 
         def do_POST(self):

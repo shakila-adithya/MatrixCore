@@ -21,6 +21,8 @@ run_test tb_training_uart \
 echo "Running Python tests"
 python3 training/fpga_trainer_model/test_fixed_point_trainer.py 2>&1 | tee "$LOG/python_fixed_point_trainer.log"
 grep -q "^OK" "$LOG/python_fixed_point_trainer.log"
+python3 training/fpga_trainer_model/test_quantise_for_inference.py 2>&1 | tee "$LOG/python_quantise.log"
+grep -q "^OK" "$LOG/python_quantise.log"
 python3 software/training/test_train_on_fpga.py 2>&1 | tee "$LOG/python_train_on_fpga.log"
 grep -q "^OK" "$LOG/python_train_on_fpga.log"
 python3 software/training/test_training_server.py 2>&1 | tee "$LOG/python_training_server.log"
