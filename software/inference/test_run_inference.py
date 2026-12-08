@@ -93,6 +93,17 @@ class IntegerModel(unittest.TestCase):
                 nc.validate(bad)
 
 
+class NewSample(unittest.TestCase):
+    def test_new_sample_is_not_in_the_data_set(self):
+        self.assertFalse(nc.is_in_dataset(nc.NEW_SAMPLE))
+        self.assertTrue(nc.is_in_dataset([5.1, 3.5, 1.4, 0.2]))
+
+    def test_new_sample_gets_a_species(self):
+        species, result = nc.classify(nc.NEW_SAMPLE)
+        self.assertIn(species, nc.load_model()['classes'])
+        self.assertEqual(len(result['scores']), 3)
+
+
 class Packets(unittest.TestCase):
     def test_request_layout(self):
         pkt = nc.request([3, 2, -1, 1])

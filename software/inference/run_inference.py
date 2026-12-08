@@ -122,16 +122,54 @@ def transact(port, x, baud=115200):
     return decode(bytes(buf)), elapsed
 
 
+# A flower made up for the demo: it is not a row of the iris data set, so the network has
+# never seen it. (is_in_dataset() checks this against training/pc_trainer/iris.csv.)
+NEW_SAMPLE = [6.1, 2.8, 4.6, 1.4]
+IRIS_CSV = Path(__file__).resolve().parents[2] / 'training' / 'pc_trainer' / 'iris.csv'
+
+
+def is_in_dataset(measurements, csv_path=IRIS_CSV):
+    """True if these four measurements are a row of the iris data set."""
+    import csv
+    with open(csv_path, encoding='utf-8') as f:
+        rows = list(csv.reader(f))[1:]
+    return any([float(v) for v in row[:4]] == [float(v) for v in measurements] for row in rows)
+
+
+def list_ports():
+    try:
+        from serial.tools import list_ports as lp
+    except ImportError:
+        raise SystemExit('pyserial is not installed: python -m pip install -r software/requirements.txt')
+    found = list(lp.comports())
+    if not found:
+        print('No serial ports found. Is the board plugged in and powered?')
+    for p in found:
+        print(f'{p.device}  {p.description}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('measurements', nargs=INPUT_COUNT, type=float, metavar='CM',
+    p.add_argument('measurements', nargs='*', type=float, metavar='CM',
                    help='sepal length, sepal width, petal length, petal width in cm, e.g. 5.1 3.5 1.4 0.2')
+    p.add_argument('--new-sample', action='store_true',
+                   help='use a made-up flower that is not in the data set: ' + ' '.join(map(str, NEW_SAMPLE)))
     p.add_argument('--port', help='FPGA COM port, e.g. COM5. Omit for the CPU model only.')
+    p.add_argument('--list-ports', action='store_true', help='show the serial ports and exit')
     args = p.parse_args()
+    if args.list_ports:
+        return list_ports()
+    if args.new_sample:
+        measurements = NEW_SAMPLE
+    elif len(args.measurements) == INPUT_COUNT:
+        measurements = args.measurements
+    else:
+        p.error(f'give {INPUT_COUNT} measurements in cm, or use --new-sample')
     model = load_model()
-    x = quantize_features(args.measurements, model)
+    x = quantize_features(measurements, model)
     expected = reference(x, model)
-    print('Measurements (cm):', args.measurements)
+    known = 'yes' if is_in_dataset(measurements) else 'no, the network has never seen this flower'
+    print('Measurements (cm):', measurements, f'(in the data set: {known})')
     print('Network inputs (int8):', x)
     print('CPU model:', {k: expected[k] for k in ('hidden', 'scores', 'decision')},
           '->', model['classes'][expected['decision']])
