@@ -1,8 +1,7 @@
-"""Serve the neural network demo page and answer its /forward requests.
+"""Serve the neural network demo with CPU, legacy UART, or dual-control UART.
 
-Without --port the CPU model is used. With --port (e.g. COM5) each request is
-sent to the FPGA, which runs the whole network by itself, and the answer is
-checked against the CPU model.
+Use --port with an existing inference bitstream, or --port and --dual with
+the inference_dual bitstream. Without --port the CPU model is used.
 """
 import argparse
 import json
@@ -12,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_inference as nc  # noqa: E402
+from serial_session import Conflict, LinkError, SerialSession  # noqa: E402
 
 WEB = Path(__file__).resolve().parent.parent.parent / 'web'
 COMPARED = ('hidden', 'scores', 'decision')
@@ -26,7 +26,9 @@ def forward(port, x, engine=None, transact=None):
     result = expected
     out = {}
     if port:
-        result, _ = (transact or nc.transact)(port, x, engine=engine)
+        if transact is None:
+            raise ValueError('FPGA inference requires a coordinated serial session')
+        result, _ = transact(port, x, engine=engine)
         if any(result[k] != expected[k] for k in COMPARED):
             raise RuntimeError('FPGA result differs from CPU model')
         if engine is not None:
@@ -43,37 +45,64 @@ def forward(port, x, engine=None, transact=None):
     return out
 
 
-def make_handler(port):
+def make_handler(port, session=None):
+    if port and session is None:
+        raise ValueError('The FPGA web server requires a serial session')
+    dual = session is not None and session.dual
+
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(WEB), **kw)
 
+        def reply(self, value, status=200):
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return self.wfile.write(body)
+
         def do_GET(self):
             if self.path == '/mode':
-                body = json.dumps({'mode': 'inference', 'backend': 'fpga' if port else 'cpu'}).encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(body)))
-                self.send_header('Cache-Control', 'no-store')
-                self.end_headers()
-                return self.wfile.write(body)
-            super().do_GET()
+                mode = {'mode': 'inference', 'backend': 'fpga' if port else 'cpu'}
+                if dual:
+                    mode['sync'] = True
+                    mode['poll_interval_ms'] = round(session.poll_interval * 1000)
+                return self.reply(mode)
+            if self.path == '/state' and dual:
+                return self.reply(session.state())
+            return super().do_GET()
 
         def do_POST(self):
-            if self.path != '/forward':
+            configure = self.path == '/configuration' and dual
+            if self.path != '/forward' and not configure:
                 return self.send_error(404)
             try:
                 n = int(self.headers.get('Content-Length', 0))
+                if not 0 < n <= 4096:
+                    raise ValueError('Expected a JSON body of up to 4096 bytes')
                 data = json.loads(self.rfile.read(n))
-                out = forward(port, data['x'], data.get('engine'))
-                body, code = json.dumps(out).encode(), 200
-            except Exception as e:  # report the reason to the page
-                body, code = json.dumps({'error': str(e)}).encode(), 400
-            self.send_response(code)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+                if not isinstance(data, dict):
+                    raise ValueError('Expected a JSON object')
+                if configure:
+                    return self.reply(session.configure(data['inputs'], data['engine'],
+                                                        data['revision'], data['generation']))
+
+                def transact(_port, inputs, engine=None):
+                    return session.infer(inputs, engine, revision=data.get('revision'),
+                                         generation=data.get('generation'))
+
+                return self.reply(forward(port, data['x'], data.get('engine'),
+                                          transact if session else None))
+            except (KeyError, TypeError, ValueError) as exc:
+                return self.reply({'error': str(exc)}, 400)
+            except Conflict as exc:
+                return self.reply({'error': str(exc)}, 409)
+            except LinkError as exc:
+                return self.reply({'error': str(exc)}, 503)
+            except RuntimeError as exc:
+                return self.reply({'error': str(exc)}, 502)
 
         def log_message(self, *a):
             pass
@@ -84,15 +113,25 @@ def make_handler(port):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--port', help='FPGA COM port. Omit to compute on the CPU.')
+    p.add_argument('--dual', action='store_true', help='Enable state sync for the inference_dual bitstream.')
+    p.add_argument('--poll-ms', type=int, default=100, help='Dual-control poll interval (default 100 ms).')
     p.add_argument('--http', type=int, default=8000, help='HTTP port (default 8000)')
     args = p.parse_args()
-    srv = ThreadingHTTPServer(('127.0.0.1', args.http), make_handler(args.port))
+    if args.dual and not args.port:
+        p.error('--dual requires --port')
+    if not 0 < args.poll_ms <= 60000:
+        p.error('--poll-ms must be 1 through 60000')
+    session = SerialSession(args.port, dual=args.dual, poll_interval=args.poll_ms / 1000) if args.port else None
     where = f'FPGA {args.port}' if args.port else 'CPU'
     print(f'Demo at http://localhost:{args.http}  (computing on {where})')
     try:
-        srv.serve_forever()
+        with ThreadingHTTPServer(('127.0.0.1', args.http), make_handler(args.port, session)) as srv:
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if session:
+            session.close()
 
 
 if __name__ == '__main__':

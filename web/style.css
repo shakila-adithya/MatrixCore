@@ -179,6 +179,25 @@ button:disabled { opacity: 0.4; cursor: default; }
 .inputs .row span { font-family: var(--mono); color: var(--ink); }
 .inputs input[type=range] { width: 108px; }
 
+.fpga-sync { margin-top: 12px; padding: 12px 16px; font-size: 13px; }
+.fpga-sync[hidden] { display: none; }
+.fpga-row, .fpga-summary, .fpga-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.fpga-summary { margin-bottom: 8px; }
+.fpga-row { align-items: center; justify-content: space-between; }
+.fpga-fields { gap: 4px 12px; margin: 4px 0; }
+.fpga-fields label { color: var(--muted); white-space: nowrap; }
+.fpga-fields input { width: 4.5rem; margin-inline-start: 4px; font: inherit; }
+.fpga-fields output, .fpga-detail output { font-family: var(--mono); color: var(--ink); }
+.fpga-detail { color: var(--muted); }
+.fpga-error { color: var(--neg); }
+
+@media (max-height: 760px) {
+  body:has(.fpga-sync:not([hidden])) { overflow: auto; }
+  main:has(.fpga-sync:not([hidden])) { height: auto; min-height: 100vh; }
+  main:has(.fpga-sync:not([hidden])) .stage { grid-template-rows: none; }
+  main:has(.fpga-sync:not([hidden])) #net { height: auto; }
+}
+
 input[type=range] { accent-color: var(--pos); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--pos); outline-offset: 2px; }
 

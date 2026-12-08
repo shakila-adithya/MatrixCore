@@ -72,9 +72,42 @@
       </div>
     </div>
     <div class="group">
-      <span class="groupLabel">Flower measurements <span id="presets" class="presets"></span></span>
+      <span class="groupLabel"><span id="measurementLabel">Flower measurements</span> <span id="presets" class="presets"></span></span>
       <div id="inputs" class="inputs"></div>
     </div>
+  </section>
+  <section id="fpgaSync" class="card fpga-sync" hidden aria-label="FPGA synchronization">
+    <div class="fpga-summary" aria-live="polite">
+      <strong id="fpgaConnection"></strong>
+      <span id="fpgaControl"></span>
+      <span id="fpgaEngine"></span>
+      <span id="fpgaPending"></span>
+    </div>
+    <div class="fpga-row">
+      <div>
+        <strong>Quantized inputs (INT8)</strong>
+        <div class="fpga-fields">
+          <label>Sepal length <input type="number" data-quantized min="-128" max="127" step="1"></label>
+          <label>Sepal width <input type="number" data-quantized min="-128" max="127" step="1"></label>
+          <label>Petal length <input type="number" data-quantized min="-128" max="127" step="1"></label>
+          <label>Petal width <input type="number" data-quantized min="-128" max="127" step="1"></label>
+        </div>
+        <div class="fpga-detail">Accepted INT8 values <output id="fpgaCommitted"></output></div>
+      </div>
+      <div>
+        <strong>FPGA scores</strong>
+        <div class="fpga-fields">
+          <label>Setosa <output data-score></output></label>
+          <label>Versicolor <output data-score></output></label>
+          <label>Virginica <output data-score></output></label>
+        </div>
+        <div class="fpga-detail" aria-live="polite">
+          <output id="fpgaResultState"></output> · <output id="fpgaClass"></output> · <output id="fpgaCycles"></output>
+        </div>
+      </div>
+      <button id="fpgaRun" type="button" disabled>Run inference</button>
+    </div>
+    <div class="fpga-error" id="fpgaError" role="status"></div>
   </section>
   </div>
 

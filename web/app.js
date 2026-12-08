@@ -28,6 +28,7 @@
 
   let raw = (options.raw || M.examples[1].features).slice();     // measurements in cm
   let x = raw.map((v, i) => quantise(v, M.features[i])); // int8 inputs of the network
+  let sync = null;
 
   const matVec = (W, v) => W.map(row => row.reduce((s, w, i) => s + w * v[i], 0));
   const relu = v => Math.max(0, v);
@@ -369,7 +370,8 @@
     resetView();
     markStep(-1);
     title("Ready");
-    say("Press Play to send this flower's\nmeasurements through the network.");
+    say(sync ? "Press Play to walk through the accepted inputs in the browser." :
+      "Press Play to send this flower's\nmeasurements through the network.");
     note("Or use Next step to go one stage at a time.");
     drawEquation({ W: W1, v: x, res: EMPTY, names: NAMES1 });
     setButtons();
@@ -392,6 +394,7 @@
   let chipAnswer = null;   // set when the server also asks the chip (the training page)
   const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
+    if (sync || options.localOnly) return;
     const mine = ++checkId;
     const badge = $("badge");
     try {
@@ -437,7 +440,13 @@
     $("cycles").title = "From simulation. With the board connected this shows the count the board measured.";
   }
   engineButtons.forEach(b => {
-    b.onclick = () => { setEngine(b.dataset.mode); reset(); checkBackend(); };
+    b.onclick = () => {
+      if (sync) {
+        sync.edit(sync.inputs(), ENGINE_NUMBER[b.dataset.mode]);
+        return;
+      }
+      setEngine(b.dataset.mode); reset(); checkBackend();
+    };
   });
   setEngine(engineMode);
 
@@ -445,8 +454,19 @@
   let rerun;
   const sliders = [];
   const valueLabels = [];
+  const presets = [];
 
-  function changed() {
+  function changed(feature) {
+    if (sync) {
+      const next = sync.inputs();
+      if (feature === undefined) {
+        sync.edit(raw.map((v, i) => quantise(v, M.features[i])), sync.engine());
+      } else {
+        next[feature] = quantise(raw[feature], M.features[feature]);
+        sync.edit(next, sync.engine());
+      }
+      return;
+    }
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
     checkBackend();
@@ -466,7 +486,7 @@
     r.setAttribute("aria-label", `${f.name} in ${f.unit}`);
     const span = lab.querySelector("span");
     const show = () => { span.textContent = `${raw[i].toFixed(1)} ${f.unit}`; };
-    r.oninput = () => { raw[i] = +r.value; show(); changed(); };
+    r.oninput = () => { raw[i] = +r.value; show(); changed(i); };
     show();
     lab.appendChild(r);
     sliders.push(r); valueLabels.push(show);
@@ -483,6 +503,7 @@
       changed();
     };
     $("presets").appendChild(b);
+    presets.push(b);
   });
 
   const acc = M.accuracy;
@@ -498,11 +519,36 @@
     $("stats").appendChild(li);
   });
 
+  if (options.mode?.sync) {
+    $("badge").textContent = "Browser walkthrough";
+    $("measurementLabel").textContent = "PC measurement draft (cm)";
+    sync = window.MatrixCoreSync.mount({
+      panel: $("fpgaSync"),
+      classes: CLASSES,
+      pollMs: options.mode.poll_interval_ms,
+      onState(state, editable) {
+        for (const button of engineButtons) button.disabled = !editable;
+        for (const element of [...sliders, ...presets]) element.disabled = !editable || state.engine > 2;
+        if (!state) return;
+        const mode = Object.keys(ENGINE_NUMBER)[state.engine];
+        engineButtons.forEach(button => button.classList.toggle("sel", button.dataset.mode === mode));
+        const changed = state.inputs.some((value, i) => value !== x[i]) || (mode && mode !== engineMode);
+        if (changed) {
+          x = state.inputs.slice();
+          if (mode) setEngine(mode);
+          reset();
+        }
+      },
+    });
+  }
   reset();
-  checkBackend();
-  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; };
+  if (sync) sync.start();
+  else checkBackend();
+  cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; sync?.stop(); };
   if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
   }
   window.bootAnimation = boot;
-  if (!window.NN_DEFER) boot(NN_MODEL);
+  if (!window.NN_DEFER) boot(NN_MODEL, {
+    mode: window.matrixCoreMode, localOnly: window.matrixCoreMode === null,
+  });
 })();
