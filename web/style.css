@@ -257,6 +257,31 @@ header p { margin-bottom: 8px; }
 .engine { margin-left: auto; }
 .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* Let the inference panel grow with the explanation for each step. */
+body:has(#viewA:not([hidden])) {
+  overflow: auto;
+}
+main:has(#viewA:not([hidden])) {
+  height: auto;
+  min-height: 100vh;
+}
+#viewA .stage {
+  min-height: auto;
+  grid-template-rows: auto;
+}
+#viewA .say {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+#viewA .equation {
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+#viewA .buttons {
+  height: auto;
+  min-height: 44px;
+}
+
 /* ---- training view ---- */
 .results { margin-top: auto; display: grid; gap: 10px; }
 .progressRow { display: flex; align-items: center; gap: 12px; }
