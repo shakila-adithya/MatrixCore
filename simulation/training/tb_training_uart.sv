@@ -363,7 +363,8 @@ module tb_training_uart;
 
             // after the PC loaded the 8-bit network, Play runs on the matrix engines by itself (systolic first)
             for (i = 0; i < 15; i = i + 1) load_word(i);
-            read_panel;                 // the PC's own CLASSIFY above counted as an answer too
+            read_panel;
+            if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: UART classification must not count as a button play");
             seq0 = p_seq;
             press_c(25);
             read_panel;

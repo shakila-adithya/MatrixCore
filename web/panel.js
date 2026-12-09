@@ -16,19 +16,25 @@
     const emit = options.emit || ((name, detail) => root.dispatchEvent(new CustomEvent(name, { detail })));
     const interval = options.interval || 250;
     const self = { last: null, running: false, timer: null };
+    let reading = false;
 
     self.tick = async function () {
+      if (reading) return;
+      reading = true;
       let p;
       try { p = await (await fetchFn("/panel")).json(); } catch (e) { return; }
+      finally { reading = false; }
       if (!p || p.available === false) { self.stop(); return; }
       if (p.error || !p.tenths) return;
       const prev = self.last;
       self.last = p;
       const raw = p.tenths.map(t => t / 10);
-      if (!prev || prev.tenths.join(",") !== p.tenths.join(",")) emit("board-flower", { raw, tenths: p.tenths.slice() });
+      if (!prev || prev.tenths.join(",") !== p.tenths.join(",")) {
+        emit("board-flower", { raw, tenths: p.tenths.slice(), initial: !prev });
+      }
       if (!prev || prev.engine !== p.engine) emit("board-engine", { engine: p.engine });
-      if (prev && prev.run_seq !== p.run_seq) {
-        emit("board-play", { raw, engine: p.engine, decision: p.decision, cycles: p.cycles });
+      if (prev && p.has_result !== false && prev.run_seq !== p.run_seq) {
+        emit("board-play", { raw, engine: p.engine_used ?? p.engine, decision: p.decision, cycles: p.cycles });
       }
       if (prev && prev.train_seq !== p.train_seq) emit("board-train", { seed: p.seed, epochs: p.epochs });
     };

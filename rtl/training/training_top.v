@@ -178,6 +178,7 @@ module training_top #(
         .train_req(panel_train), .train_seed(panel_seed), .train_epochs(panel_epochs),
         .use_engines(panel_use_engines),
         .result_valid(shown_valid), .result_decision(shown_decision),
+        .result_from_panel(nn_done_raw ? nn_panel_done : panel_classify_done),
         .result_has_cycles(nn_done_raw), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
         .train_busy(training_active), .train_done(train_finished), .engines_loaded(nn_loaded),
         .state_out(panel_state),

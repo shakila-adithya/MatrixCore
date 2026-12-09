@@ -254,7 +254,7 @@ module tb_inference_uart_engines;
         if (p_tenths[0] !== 8'sd59 || p_tenths[1] !== 8'sd28 || p_tenths[2] !== 8'sd43 || p_tenths[3] !== 8'sd13)
             $fatal(1, "panel: start flower should be 5.9 2.8 4.3 1.3");
         if (p_sel !== 0 || p_engine !== 1) $fatal(1, "panel: selection %0d engine %0d", p_sel, p_engine);
-        if (!p_flags[2]) $fatal(1, "panel: the answers to the UART requests above are shown too");
+        if (p_flags[2] || p_seq !== 8'd0) $fatal(1, "panel: UART requests must not report a button play");
         if (p_epochs !== 16'd100 || p_train_seq !== 8'd0) $fatal(1, "panel: Mode A has no training (epochs %0d, count %0d)", p_epochs, p_train_seq);
 
         // BTNU on the selected measurement, BTNR to the next one and BTND on that one
@@ -291,7 +291,7 @@ module tb_inference_uart_engines;
             repeat (30000) @(negedge clk);
             btn_c = 0; repeat (30000) @(negedge clk);
             read_panel;
-            if (p_seq !== seq0 + 8'd2) $fatal(1, "collision %0d: expected two answers, counter %0d -> %0d", offset, seq0, p_seq);
+            if (p_seq !== seq0 + 8'd1) $fatal(1, "collision %0d: expected one panel answer, counter %0d -> %0d", offset, seq0, p_seq);
         end
 
         $display("ALL ENGINE-SELECT UART TESTS PASSED: %0d requests answered", requests);

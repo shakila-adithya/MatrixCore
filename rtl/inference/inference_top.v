@@ -127,6 +127,7 @@ module inference_top #(
         .x(panel_x), .engine(panel_engine), .run_req(panel_run),
         .train_req(), .train_seed(), .train_epochs(), .use_engines(),
         .result_valid(core_done), .result_decision(core_decision),
+        .result_from_panel(panel_done),
         .result_has_cycles(1'b1), .result_cycles(core_cycles_total), .result_engine(core_engine_used),
         .train_busy(1'b0), .train_done(1'b0), .engines_loaded(1'b0),
         .state_out(panel_state),

@@ -35,10 +35,13 @@ proc files_below {dir pattern} {
     }
     return $files
 }
-# rtl/shared is used by both modes; the chosen mode adds its own folder.
+# Training also uses the writable version of the inference core.
 add_files -fileset sources_1 [files_below [file join $root rtl shared] *.v]
 add_files -fileset sources_1 [files_below [file join $root rtl $mode] *.v]
-add_files -fileset constrs_1 [file join $root constraints nexys_a7_100t.xdc]
+if {$mode eq "training"} {
+    add_files -fileset sources_1 [files_below [file join $root rtl inference] *.v]
+}
+add_files -fileset constrs_1 [list [file join $root constraints nexys_a7_100t.xdc]]
 add_files -fileset sim_1 [files_below [file join $root simulation] *.sv]
 set_property top [dict get $tops $mode] [get_filesets sources_1]
 if {$mode eq "inference"} {

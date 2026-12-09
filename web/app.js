@@ -3,7 +3,7 @@
   // another model (the training page does that with the weights the FPGA just learned): the
   // previous run is cancelled and every element is rebuilt.
   //   options.raw       flower measurements (cm) to start with
-  //   options.autoplay  start the animation straight away
+  //   options.boardResult  play back a completed run from the board
   let cancelPrevious = null;
   function boot(M, options = {}) {
   if (cancelPrevious) cancelPrevious();
@@ -336,6 +336,8 @@
     async id => {
       markStep(3);
       title("Result: the species");
+      await backendRun;
+      if (id !== runId) throw new Cancelled();
       sayScores(scores, decision, chipAnswer);
       note(`Biases: ${B2.map(minus).join(", ")}. Change the measurements below, then press Play to run it again.`);
       drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], row: decision, names: NAMES2S });
@@ -374,7 +376,14 @@
   }
 
   function reset() {
+    checkId++;
+    backendRun = null;
     chipAnswer = null;
+    const badge = $("badge");
+    badge.textContent = "Ready to classify";
+    badge.className = "badge";
+    badge.removeAttribute("title");
+    setEngine(engineMode);
     runId++; busy = false; paused = false; stage = 0;
     resetView();
     markStep(-1);
@@ -388,24 +397,31 @@
   $("play").onclick = () => {
     if (busy) { paused = !paused; setButtons(); return; }
     if (stage >= stages.length) reset();
+    if (stage === 0) backendRun = checkBackend();
     runStages(true);
   };
   $("step").onclick = () => {
     if (busy) return;
     if (stage >= stages.length) reset();
+    if (stage === 0) backendRun = checkBackend();
     runStages(false);
   };
   $("reset").onclick = reset;
 
   // ---- Optional check against the Python server (CPU or FPGA) ------------
   let checkId = 0;
+  let backendRun = null;
   let chipAnswer = null;   // set when the server also asks the chip (the training page)
   const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
     const mine = ++checkId;
     const badge = $("badge");
     try {
-      const r = await fetch("/forward", { method: "POST", body: JSON.stringify({ x, engine: ENGINE_NUMBER[engineMode] }) });
+      const r = await fetch("/forward", {
+        method: "POST",
+        body: JSON.stringify({ x, engine: ENGINE_NUMBER[engineMode] }),
+        signal: AbortSignal.timeout(8000),
+      });
       const d = await r.json();
       if (mine !== checkId) return;
       if (d.error) throw new Error(d.error);
@@ -417,6 +433,7 @@
       const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
       badge.textContent = `computed on ${where} · ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
+      if (d.backend === "fpga") chipAnswer = d.decision;
       if (d.chip_decision !== undefined) {
         // The animation runs the 8-bit weights; the chip answered with its 16-bit ones.
         chipAnswer = d.chip_decision;
@@ -432,8 +449,9 @@
       }
     } catch (e) {
       if (mine !== checkId) return;
-      badge.textContent = "computed in browser";
+      badge.textContent = "Browser result · server result unavailable";
       badge.className = "badge";
+      badge.title = e.message;
     }
   }
 
@@ -446,19 +464,17 @@
     $("cycles").title = "From simulation. With the board connected this shows the count the board measured.";
   }
   engineButtons.forEach(b => {
-    b.onclick = () => { setEngine(b.dataset.mode); reset(); checkBackend(); };
+    b.onclick = () => { engineMode = b.dataset.mode; reset(); };
   });
-  setEngine(engineMode);
 
   // ---- Measurement sliders and typical-flower buttons --------------------
-  let rerun;   // timer for the autoplay after training only
   const sliders = [];
   const valueLabels = [];
+  let editedInBrowser = false;
 
   function changed() {
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
-    checkBackend();
   }
 
   $("inputs").replaceChildren();
@@ -473,7 +489,7 @@
     r.setAttribute("aria-label", `${f.name} in ${f.unit}`);
     const span = lab.querySelector("span");
     const show = () => { span.textContent = `${raw[i].toFixed(1)} ${f.unit}`; };
-    r.oninput = () => { raw[i] = +r.value; show(); changed(); };
+    r.oninput = () => { editedInBrowser = true; raw[i] = +r.value; show(); changed(); };
     show();
     lab.appendChild(r);
     sliders.push(r); valueLabels.push(show);
@@ -485,6 +501,7 @@
     b.className = "ghost small";
     b.textContent = `Typical ${ex.class}`;
     b.onclick = () => {
+      editedInBrowser = true;
       raw = ex.features.slice();
       raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
       changed();
@@ -506,26 +523,34 @@
   });
 
   reset();
-  checkBackend();
   // ---- The board's own buttons (rtl/shared/panel/board_panel.v, panel.js) -------------
   // panel.js turns what the buttons and the switch do into events; this page follows them: the
   // sliders move, the engine selector follows the switch, and Play on the board plays here.
   const ENGINE_NAMES = ["sequential", "parallel", "systolic"];
   const boardListeners = {
     "board-flower": e => {
+      if (e.detail.initial && editedInBrowser) return;
       raw = e.detail.raw.slice();
       raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
       changed();
     },
     "board-engine": e => {
       const name = ENGINE_NAMES[e.detail.engine];
-      if (name && name !== engineMode) { setEngine(name); reset(); checkBackend(); }
+      if (name && name !== engineMode) { engineMode = name; reset(); }
     },
-    "board-play": () => {
+    "board-play": ({ detail }) => {
       if ($("viewA").hidden) return;     // the training page shows its own result (train.js)
-      clearTimeout(rerun);
-      reset();
-      rerun = setTimeout(() => runStages(true), 200);
+      engineMode = ENGINE_NAMES[detail.engine] || engineMode;
+      boardListeners["board-flower"]({ detail });
+      chipAnswer = detail.decision;
+      const badge = $("badge");
+      badge.textContent = "Computed on the FPGA board";
+      badge.className = "badge ok";
+      if (detail.cycles != null) {
+        $("cycles").textContent = `${detail.cycles} clock cycles, counted on the board`;
+        $("cycles").title = "Whole run, start to answer.";
+      }
+      runStages(true);
     },
   };
   Object.entries(boardListeners).forEach(([name, fn]) => window.addEventListener(name, fn));
@@ -537,10 +562,10 @@
   if (known && ENGINE_NAMES[known.engine] && ENGINE_NAMES[known.engine] !== engineMode) setEngine(ENGINE_NAMES[known.engine]);
 
   cancelPrevious = () => {
-    runId++; clearTimeout(rerun); checkId++;
+    runId++; checkId++;
     Object.entries(boardListeners).forEach(([name, fn]) => window.removeEventListener(name, fn));
   };
-  if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
+  if (options.boardResult) boardListeners["board-play"]({ detail: options.boardResult });
   }
   window.bootAnimation = boot;
   if (!window.NN_DEFER) boot(NN_MODEL);

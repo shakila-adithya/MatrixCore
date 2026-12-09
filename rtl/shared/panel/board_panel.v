@@ -47,6 +47,7 @@ module board_panel #(
     // what happened (from whichever side asked)
     input  wire         result_valid,      // pulse: an answer is ready
     input  wire [1:0]   result_decision,
+    input  wire         result_from_panel, // only a local Play updates the UART panel snapshot
     input  wire         result_has_cycles,
     input  wire [15:0]  result_cycles,
     input  wire [1:0]   result_engine,
@@ -168,6 +169,8 @@ module board_panel #(
     // ---- the last answer ----
     reg        have_result, has_cycles;
     reg [1:0]  decision, used_engine;
+    reg        display_has_result;
+    reg [1:0]  display_decision;
     reg [15:0] cycles;
     reg [7:0]  run_seq;
     reg        train_busy_d;
@@ -175,15 +178,21 @@ module board_panel #(
     always @(posedge clk) begin
         if (reset) begin
             have_result <= 1'b0;  has_cycles <= 1'b0;  trained <= 1'b0;
+            display_has_result <= 1'b0; display_decision <= 2'd0;
             decision <= 2'd0;  used_engine <= 2'd0;  cycles <= 16'd0;  run_seq <= 8'd0;
             train_busy_d <= 1'b0;
         end else begin
             train_busy_d <= train_busy;
             if (train_busy && !train_busy_d) begin   // a new training forgets the old answer
                 have_result <= 1'b0;  has_cycles <= 1'b0;  trained <= 1'b0;
+                display_has_result <= 1'b0;
             end
             if (train_done) trained <= 1'b1;
             if (result_valid) begin
+                display_has_result <= 1'b1;
+                display_decision <= result_decision;
+            end
+            if (result_valid && result_from_panel) begin
                 have_result <= 1'b1;
                 decision    <= result_decision;
                 has_cycles  <= result_has_cycles;
@@ -226,7 +235,7 @@ module board_panel #(
             endcase
         end else begin
             r3 = C_BLANK; r2 = C_BLANK; r1 = C_BLANK;
-            r0 = have_result ? {3'b000, 2'b00, decision} : C_DASH;   // species number 0, 1 or 2
+            r0 = display_has_result ? {3'b000, 2'b00, display_decision} : C_DASH;
         end
     end
 

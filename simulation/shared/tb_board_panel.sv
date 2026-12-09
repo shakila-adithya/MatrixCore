@@ -21,6 +21,7 @@ module tb_board_panel;
     wire        run_req, train_req, use_engines;
     wire [15:0] train_seed, train_epochs;
     reg         result_valid = 0;
+    reg         result_from_panel = 1;
     reg  [1:0]  result_decision = 0;
     reg         result_has_cycles = 0;
     reg  [15:0] result_cycles = 0;
@@ -38,6 +39,7 @@ module tb_board_panel;
         .x(x), .engine(engine), .run_req(run_req), .train_req(train_req),
         .train_seed(train_seed), .train_epochs(train_epochs), .use_engines(use_engines),
         .result_valid(result_valid), .result_decision(result_decision),
+        .result_from_panel(result_from_panel),
         .result_has_cycles(result_has_cycles), .result_cycles(result_cycles), .result_engine(result_engine),
         .train_busy(train_busy), .train_done(train_done), .engines_loaded(engines_loaded),
         .state_out(state_out), .seg_n(seg_n), .dp_n(dp_n), .an_n(an_n), .led(led)
@@ -146,6 +148,11 @@ module tb_board_panel;
         check(shown[0] == 7'h40, "no answer yet: a dash");
         check(led == 16'd0, "no LED before the first answer");
         check(state_out[47:40] == 8'd2 && engine == 2'd2, "starts on the systolic engine");
+        result_from_panel = 0; result_decision = 2; result_valid = 1;
+        wait_clocks(1); result_valid = 0; result_from_panel = 1;
+        wait_clocks(2500);
+        check(state_out[55:48] == 0 && !state_out[58], "UART result does not change the panel result or count");
+        check(shown[0] == 7'h5B, "UART result still updates the 7-segment display");
 
         // 3. a bouncing press counts once, a short glitch not at all
         btn_u = 1; wait_clocks(300); btn_u = 0; wait_clocks(300); btn_u = 1; wait_clocks(200); btn_u = 0; wait_clocks(500);

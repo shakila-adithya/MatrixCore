@@ -227,7 +227,7 @@
       note(`Could not prepare the systolic view: ${e.message}`, true);
     }
   }
-  function showClassify(autoplay = false, flower = null) {
+  function showClassify(boardResult = null) {
     if (!animModel) return;
     clearTimeout(switchTimer);
     $("classifyCta").hidden = true;
@@ -235,8 +235,8 @@
     $("engineBox").hidden = false;     // the board runs the trained network on any of the three engines
     intro.textContent = "The FPGA trained this network from random weights. Pick a matrix engine and change the flower, then press Play and the engine " +
       "runs the network step by step. The badge shows where it ran.";
-    if (flower) { raw = flower.slice(); x = raw.map((v, i) => quantise(v, M.features[i])); }
-    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: autoplay === true });
+    if (boardResult) { raw = boardResult.raw.slice(); x = raw.map((v, i) => quantise(v, M.features[i])); }
+    window.bootAnimation(animModel, { raw: raw.slice(), boardResult });
   }
   function showTraining() {
     showView("B");
@@ -245,7 +245,7 @@
   $("tabTrain").onclick = showTraining;
   $("tabClassify").onclick = () => showClassify();
   // Play pressed on the board after training: show the classify page and run it there
-  window.addEventListener("board-play", e => { if (trained && animModel && view !== "A") showClassify(true, e.detail.raw); });
+  window.addEventListener("board-play", e => { if (trained && animModel && view !== "A") showClassify(e.detail); });
   // the board's arrow buttons change the flower here too
   window.addEventListener("board-flower", e => {
     if (e.detail.raw.every((v, i) => v === raw[i])) return;

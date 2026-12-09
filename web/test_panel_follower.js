@@ -81,5 +81,23 @@ function follower(script) {
   assert.deepStrictEqual(t.names(), ["board-flower"]);
   assert.deepStrictEqual(t.f.last.tenths, [62, 28, 43, 13]);
 
-  console.log("OK: PanelFollower, 9 scenarios");
+  // A slow panel read cannot be overtaken by a newer poll.
+  let polls = 0, finishPoll;
+  const f = PanelFollower({
+    fetch: () => { polls++; return new Promise(resolve => { finishPoll = resolve; }); },
+    emit: () => {},
+  });
+  const pending = f.tick();
+  await f.tick();
+  assert.strictEqual(polls, 1);
+  finishPoll({ json: async () => state() });
+  await pending;
+
+  // Reset clears the result and must not be replayed as a button press.
+  t = follower([state({ run_seq: 12 }), state({ has_result: false })]);
+  await t.f.tick(); t.events.length = 0;
+  await t.f.tick();
+  assert.deepStrictEqual(t.names(), []);
+
+  console.log("OK: PanelFollower, 11 scenarios");
 })().catch(e => { console.error(e); process.exit(1); });
