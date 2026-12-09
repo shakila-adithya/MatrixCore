@@ -47,6 +47,11 @@ if {$mode eq "inference_dual"} {
     add_files -fileset constrs_1 [file join $root constraints nexys_a7_100t_dual.xdc]
     set_property include_dirs [list $root] [get_filesets sim_1]
 } else {
+    if {$mode eq "training"} {
+        foreach source {nn_inference_core.v bias_shift.v relu_clamp.v nn_weights_rom.v} {
+            add_files -fileset sources_1 [file join $root rtl inference $source]
+        }
+    }
     add_files -fileset constrs_1 [file join $root constraints nexys_a7_100t.xdc]
     set sim_files [lsearch -all -inline -not -glob $sim_files */simulation/inference_dual/*]
 }

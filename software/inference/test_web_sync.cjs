@@ -193,8 +193,8 @@ test("a new board result plays the full walkthrough without a Play click", async
   }
   assert.equal(display("play"), "Play");
   assert.equal(display("layerTitle"), "FPGA inference complete");
-  assert.match(display("say"), /Highest score wins: setosa/);
-  assert.match(display("say"), /4524/);
+  assert.match(getElementById("say").innerHTML, /Highest score wins: <b>setosa/);
+  assert.match(getElementById("say").innerHTML, /4524/);
   getElementById("reset").onclick();
   onState(state, false, 1);
   assert.equal(display("layerTitle"), "Ready");

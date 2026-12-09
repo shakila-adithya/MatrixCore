@@ -26,14 +26,28 @@
 //
 // Pulse start for one cycle while idle. done pulses for one cycle when the outputs are valid,
 // and the outputs then hold until the next run.
+//
+// WRITABLE_WEIGHTS = 0 (Mode A, the default): the parameters are the fixed ones in nn_weights_rom.
+// WRITABLE_WEIGHTS = 1 (Mode B): the parameters live in registers that start at zero and are
+// written one 32-bit word at a time (wr_en with wr_index and wr_data) while the core is idle.
+// That is how the weights the chip learned are handed to the matrix engines after training.
+//   wr_index  0..3   W1 row 0..3   (4 x int8)       4..7  b1[0..3] (int32)     8  shift (low 5 bits)
+//             9..11  W2 row 0..2   (4 x int8)       12..14 b2[0..2] (int32)
+// W2 row 3 is the zero padding of the 4x4 engine and is never written.
 module nn_inference_core #(
-    parameter ENGINE = 2
+    parameter ENGINE = 2,
+    parameter WRITABLE_WEIGHTS = 0
 ) (
     input  wire         clk,
     input  wire         reset,
     input  wire         start,
     input  wire [31:0]  inputs,
     input  wire [1:0]   engine_select,
+
+    // parameter writes, used only when WRITABLE_WEIGHTS = 1
+    input  wire         wr_en,
+    input  wire [3:0]   wr_index,
+    input  wire [31:0]  wr_data,
 
     output wire [1:0]   engine_used,
     output reg  [15:0]  cycles_total,
@@ -55,13 +69,52 @@ module nn_inference_core #(
     wire [127:0] layer2_weights;
     wire [95:0]  layer2_bias;
 
-    nn_weights_rom weights (
-        .layer1_weights(layer1_weights),
-        .layer1_bias(layer1_bias),
-        .layer1_shift(layer1_shift),
-        .layer2_weights(layer2_weights),
-        .layer2_bias(layer2_bias)
-    );
+    generate
+        if (WRITABLE_WEIGHTS) begin : WEIGHT_REGISTERS
+            reg [127:0] w1;
+            reg [127:0] b1;
+            reg [4:0]   sh;
+            reg [127:0] w2;
+            reg [95:0]  b2;
+            always @(posedge clk) begin
+                if (reset) begin
+                    w1 <= 128'd0; b1 <= 128'd0; sh <= 5'd0; w2 <= 128'd0; b2 <= 96'd0;
+                end else if (wr_en) begin
+                    case (wr_index)
+                        4'd0:  w1[0   +: 32] <= wr_data;
+                        4'd1:  w1[32  +: 32] <= wr_data;
+                        4'd2:  w1[64  +: 32] <= wr_data;
+                        4'd3:  w1[96  +: 32] <= wr_data;
+                        4'd4:  b1[0   +: 32] <= wr_data;
+                        4'd5:  b1[32  +: 32] <= wr_data;
+                        4'd6:  b1[64  +: 32] <= wr_data;
+                        4'd7:  b1[96  +: 32] <= wr_data;
+                        4'd8:  sh            <= wr_data[4:0];
+                        4'd9:  w2[0   +: 32] <= wr_data;
+                        4'd10: w2[32  +: 32] <= wr_data;
+                        4'd11: w2[64  +: 32] <= wr_data;
+                        4'd12: b2[0   +: 32] <= wr_data;
+                        4'd13: b2[32  +: 32] <= wr_data;
+                        4'd14: b2[64  +: 32] <= wr_data;
+                        default: ;
+                    endcase
+                end
+            end
+            assign layer1_weights = w1;
+            assign layer1_bias    = b1;
+            assign layer1_shift   = sh;
+            assign layer2_weights = w2;
+            assign layer2_bias    = b2;
+        end else begin : FIXED_WEIGHTS
+            nn_weights_rom weights (
+                .layer1_weights(layer1_weights),
+                .layer1_bias(layer1_bias),
+                .layer1_shift(layer1_shift),
+                .layer2_weights(layer2_weights),
+                .layer2_bias(layer2_bias)
+            );
+        end
+    endgenerate
 
     // ------------------------------------------------------------------
     // Packing helpers

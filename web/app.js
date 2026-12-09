@@ -119,7 +119,23 @@
 
   // ---- Side panel --------------------------------------------------------
   const $ = id => document.getElementById(id);
-  const say = t => { $("say").textContent = t; };
+  if (options.training) {
+    $("badge").textContent = "Ready to classify";
+    $("badge").className = "badge";
+    $("badge").title = "";
+  }
+  const say = t => { const e = $("say"); e.classList.remove("scores"); e.textContent = t; };
+  function sayScores(vals, win, chip, fromBoard) {
+    const e = $("say");
+    e.classList.add("scores");
+    const lo = Math.min(...vals), span = Math.max(1, Math.max(...vals) - lo);
+    e.innerHTML = `<span class="lead">${fromBoard ? "FPGA scores" : "Score for each species"}</span>` +
+      vals.map((v, j) => `<span class="score${j === win ? " win" : ""}"><b>${CLASSES[j]}</b>` +
+        `<i aria-hidden="true"><u style="width:${(8 + 92 * (v - lo) / span).toFixed(1)}%"></u></i>` +
+        `<em>${minus(v)}</em></span>`).join("") +
+      `<span class="verdict">Highest score wins: <b>${CLASSES[win]}</b>` +
+      (chip === null ? "" : ` <small>· 16-bit result: ${CLASSES[chip]}</small>`) + "</span>";
+  }
   const title = t => { $("layerTitle").textContent = t; };
   const note = t => { $("note").textContent = t; };
 
@@ -326,11 +342,10 @@
     async (id, boardResult) => {
       markStep(3);
       title(boardResult ? "FPGA inference complete" : "Result: the species");
-      say(`${boardResult ? "FPGA scores" : "Add each bias to get the scores"}:\n${CLASSES.map((c, j) => `${c} ${minus(scores[j])}`).join("\n")}\nHighest score wins: ${CLASSES[decision]}.` +
-          (chipAnswer === null ? "" : `\nThe chip's own answer: ${CLASSES[chipAnswer]}.`));
+      sayScores(scores, decision, chipAnswer, Boolean(boardResult));
       note(boardResult ? "The FPGA reported these scores." :
         `Biases: ${B2.map(minus).join(", ")}. Drag the sliders below and watch the species change.`);
-      drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], names: NAMES2S });
+      drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], row: decision, names: NAMES2S });
       await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
       nodes[2][decision].ring.setAttribute("opacity", 1);
       outTags[decision].classList.add("win");
@@ -343,6 +358,7 @@
   let stage = 0;
   let busy = false;
   let showingBoardResult = false;
+  let trainingResult = null;
 
   function setButtons() {
     $("play").textContent = busy ? (paused ? "Resume" : "Pause") : "Play";
@@ -353,9 +369,21 @@
     const id = ++runId;
     busy = true; paused = false; setButtons();
     try {
+      if (options.training && stage === 0) {
+        const result = await checkBackend();
+        if (id !== runId) return;
+        if (!result) {
+          busy = false;
+          setButtons();
+          return;
+        }
+        if (result.cycles !== undefined) {
+          trainingResult = { hidden: result.h, scores: result.y, decision: result.decision };
+        }
+      }
       do {
         if (stage >= stages.length) break;
-        await stages[stage](id, boardResult);
+        await stages[stage](id, boardResult || trainingResult);
         if (id !== runId) return;
         stage++;
         if (untilEnd) await wait(350, id);
@@ -369,6 +397,7 @@
 
   function reset() {
     showingBoardResult = false;
+    trainingResult = null;
     chipAnswer = null;
     runId++; busy = false; paused = false; stage = 0;
     resetView();
@@ -418,20 +447,21 @@
         // The animation runs the 8-bit weights; the chip answered with its 16-bit ones.
         chipAnswer = d.chip_decision;
         const agree = d.chip_decision === d.decision;
-        const who = d.backend === "fpga" ? "FPGA" : "Python model of the chip";
-        badge.textContent = agree
-          ? `${who} says ${CLASSES[d.chip_decision]} · animation agrees`
-          : `${who} says ${CLASSES[d.chip_decision]} · 8-bit animation says ${CLASSES[d.decision]}`;
+        badge.textContent = d.cycles !== undefined ? "Running on the FPGA" : "Running on the CPU";
+        badge.title = d.engines_note || (agree ? "The 16-bit and 8-bit results agree." :
+          `The 16-bit result is ${CLASSES[d.chip_decision]} and the 8-bit result is ${CLASSES[d.decision]}.`);
         badge.className = "badge " + (agree && same ? "ok" : "bad");
       }
       if (d.cycles !== undefined) {
         $("cycles").textContent = `${d.cycles} clock cycles, counted on the board`;
         $("cycles").title = `Whole run, start to answer. Layer 1: ${d.cycles_l1}, layer 2: ${d.cycles_l2} (one 4×4 product takes ${ENGINES[engineMode].cycles}, plus 2 clocks of start and done per layer).`;
       }
+      return d;
     } catch (e) {
       if (mine !== checkId) return;
       badge.textContent = "computed in browser";
       badge.className = "badge";
+      if (options.training) note(e.message);
     }
   }
 
@@ -449,7 +479,8 @@
         sync.edit(sync.inputs(), ENGINE_NUMBER[b.dataset.mode]);
         return;
       }
-      setEngine(b.dataset.mode); reset(); checkBackend();
+      setEngine(b.dataset.mode); reset();
+      if (!options.training) checkBackend();
     };
   });
   setEngine(engineMode);
@@ -473,6 +504,7 @@
     }
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
+    if (options.training) return;
     checkBackend();
     clearTimeout(rerun);
     rerun = setTimeout(() => runStages(true), 350);
@@ -557,12 +589,12 @@
   }
   reset();
   if (sync) sync.start();
-  else checkBackend();
+  else if (!options.training) checkBackend();
   cancelPrevious = () => { runId++; clearTimeout(rerun); checkId++; sync?.stop(); };
   if (options.autoplay) rerun = setTimeout(() => runStages(true), 500);
   }
   window.bootAnimation = boot;
-  if (!window.NN_DEFER) boot(NN_MODEL, {
+  if (!window.NN_DEFER && window.matrixCoreMode?.mode !== "training") boot(NN_MODEL, {
     mode: window.matrixCoreMode, localOnly: window.matrixCoreMode === null,
   });
 })();

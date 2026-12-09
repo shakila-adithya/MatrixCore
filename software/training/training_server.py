@@ -8,8 +8,9 @@ Requests the page makes:
     POST /train      {"seed": 44257, "epochs": 100}   start training from random weights
     GET  /status     progress, accuracy, and the weights before and after training
     POST /classify   {"x": [4 int8]}                  run the trained network on a flower
-    POST /forward    {"x": [4 int8]}                  the same flower for the systolic animation: the
-                     chip's answer plus the 8-bit version of the learned weights run step by step
+    POST /forward    {"x": [4 int8], "engine": 0|1|2}  the same flower for the animation: the chip's
+                     answer plus the 8-bit version of the learned weights, which the board runs on
+                     the chosen matrix engine (it gets them right after training, LOADW)
     GET  /trained_model  the learned weights converted to 8-bit, in Mode 1's model format, so the
                      page can show them in the systolic animation
 
@@ -18,6 +19,7 @@ bit for bit against the Verilog in simulation). With --port every step runs on t
 the weights read back from the chip are compared with the model.
 """
 import argparse
+import copy
 import json
 import sys
 import threading
@@ -82,6 +84,9 @@ class TrainingService:
         self.lock = threading.Lock()
         self.board_lock = threading.Lock()
         self.net = None
+        self.model8 = None          # the learned network in 8 bit (Mode A's model format)
+        self.engines_ready = False  # ... and the board's matrix engines hold it
+        self.engines_note = None
         self.state = self._fresh()
 
     @staticmethod
@@ -110,6 +115,9 @@ class TrainingService:
             self.state.update(phase='running', seed=seed, epochs=epochs,
                               initial=fp.initial_weights(seed))   # the chip draws exactly these
             self.net = None
+            self.model8 = None
+            self.engines_ready = False
+            self.engines_note = None
         threading.Thread(target=self._run, args=(seed, epochs), daemon=True).start()
 
     def _set(self, **kw):
@@ -127,6 +135,7 @@ class TrainingService:
                     seed, epochs, self.split,
                     lambda e, n: (self._set(epoch=e), time.sleep(CPU_EPOCH_SECONDS)))
                 self.net = net
+                self._prepare_model8(net)
                 self._set(train_hits=fp.accuracy(net, train_set)[0], test_hits=fp.accuracy(net, test_set)[0],
                           net=copy_net(net), matches=None, seconds=round(time.perf_counter() - begin, 3),
                           history=history, test_results=self._test_results(net), phase='done')
@@ -157,42 +166,87 @@ class TrainingService:
         replay_ok = (learned == expected and
                      sum(r['pred'] == r['label'] for r in results) == status['test_hits'])
         self.net = learned
+        self._prepare_model8(learned)
         self._set(train_hits=status['train_hits'], test_hits=status['test_hits'], net=copy_net(learned),
                   matches=replay_ok, seconds=seconds, history=history, test_results=results, phase='done')
+
+    def _prepare_model8(self, net):
+        """Convert the learned weights to 8 bit and, on the board, write them to the matrix engines
+        (15 LOADW words) so the chip can run the network on all three engines. An older bitstream
+        without those commands is not fatal: the page then falls back to the animation alone."""
+        model, _ = quant.quantise(net, self.split, self.model)
+        model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
+        self.model8 = model
+        if not self.board:
+            return
+        try:
+            with self.board_lock:
+                for packet in host.load_requests(model):
+                    _, reply = self.board.call(packet)
+                    if reply != b'\x00':
+                        raise RuntimeError('The FPGA did not acknowledge a trained weight word')
+            self.engines_ready = True
+        except Exception as e:
+            self.engines_ready = False
+            self.engines_note = str(e)
 
     def trained_model(self):
         """The learned weights as a Mode 1 model (8-bit), plus how well the conversion went."""
         with self.lock:
-            net = self.net if self.state['phase'] == 'done' else None
-        if net is None:
-            raise ValueError('train the network first')
-        model, report = quant.quantise(net, self.split, self.model)
-        model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
-        return model
+            if self.state['phase'] != 'done' or self.model8 is None:
+                raise ValueError('train the network first')
+            return copy.deepcopy(self.model8)
 
-    def forward(self, x):
+    def _trained_network(self):
+        with self.lock:
+            if self.state['phase'] == 'running':
+                raise Busy('training is still running')
+            if self.state['phase'] != 'done' or self.net is None:
+                raise ValueError('train the network first')
+            return self.net, self.model8, self.engines_ready, self.engines_note
+
+    def forward(self, x, engine=2):
         """What the page's systolic animation needs. The animation runs the 8-bit version of the
         learned weights, so h and y come from that model; the chip's own answer (16-bit weights,
         computed on the board when there is one) comes along as chip_decision."""
-        chip = self.classify(x)
-        model = self.trained_model()
-        ref = nc.reference(x, model)
-        return {'h': ref['hidden'], 'y': ref['scores'], 'decision': ref['decision'],
-                'chip_decision': chip['decision'], 'chip_sums': chip['sums'],
-                'backend': self.backend}
+        if type(engine) is not int or engine not in (0, 1, 2):
+            raise ValueError('engine must be 0 (sequential), 1 (parallel) or 2 (systolic)')
+        nc.validate(x)
+        self._trained_network()  # Reject a running training without waiting for UART ownership.
+        with self.board_lock:
+            net, model, engines_ready, engines_note = self._trained_network()
+            chip = self._classify(x, net)
+            ref = nc.reference(x, model)
+            got = None
+            if self.board and engines_ready:
+                _, payload = self.board.call(host.infer_request(engine, x))
+                got = host.decode_infer(payload)
+        out = {'h': ref['hidden'], 'y': ref['scores'], 'decision': ref['decision'],
+               'chip_decision': chip['decision'], 'chip_sums': chip['sums'],
+               'backend': self.backend}
+        if got is not None:
+            if got['engine'] != engine:
+                raise RuntimeError('the FPGA returned a different engine than requested')
+            if (got['hidden'], got['scores'], got['decision']) != (ref['hidden'], ref['scores'], ref['decision']):
+                raise RuntimeError('the matrix engine and the Python model disagree on this flower')
+            out.update(h=got['hidden'], y=got['scores'], decision=got['decision'],
+                       engine=got['engine'], cycles=got['cycles'], cycles_l1=got['cycles_l1'],
+                       cycles_l2=got['cycles_l2'])
+        elif self.board and engines_note:
+            out['engines_note'] = engines_note
+        return out
 
     def classify(self, x):
         nc.validate(x)
-        if self.state['phase'] == 'running':
-            raise Busy('training is still running')
-        if self.state['phase'] != 'done' or self.net is None:
-            raise ValueError('train the network first')
-        if self.board:
-            with self.board_lock:
-                got = host.decode_classify(self.board.call(host.classify_request(x))[1])
-        else:
-            got = None
-        expected = fp.forward(self.net, x)
+        self._trained_network()
+        with self.board_lock:
+            net, _, _, _ = self._trained_network()
+            return self._classify(x, net)
+
+    def _classify(self, x, net):
+        got = (host.decode_classify(self.board.call(host.classify_request(x))[1])
+               if self.board else None)
+        expected = fp.forward(net, x)
         if got is not None and (got['acc2'] != expected['acc2'] or got['decision'] != expected['decision']):
             raise RuntimeError('the chip and the Python model disagree on this flower')
         result = got or {'acc2': expected['acc2'], 'decision': expected['decision']}
@@ -236,7 +290,8 @@ def make_handler(service):
                     service.start(data.get('seed'), data.get('epochs'))
                     return self._send(200, {'started': True})
                 if self.path == '/forward':
-                    return self._send(200, service.forward(data.get('x')))
+                    engine = data.get('engine', 2)
+                    return self._send(200, service.forward(data.get('x'), engine))
                 return self._send(200, service.classify(data.get('x')))
             except Busy as e:
                 self._send(409, {'error': str(e)})

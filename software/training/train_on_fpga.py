@@ -19,7 +19,15 @@ Response (N+4 bytes): 7C A5 | cmd | payload (N bytes) | xor     xor = cmd ^ all 
    cmd 02 STATUS                                             -> flags, epoch (2), train hits, test hits
    cmd 03 CLASSIFY p = four int8 measurements                -> 3 x int32 sums, species
    cmd 04 DUMP                                               -> W1 b1 W2 b2 (84 bytes)
-   cmd FF NACK     -> the refused cmd and a reason (01 busy, 02 not trained yet)
+   cmd 10..1E LOADW  p = one 32-bit word of the 8-bit network (word = cmd - 10)  -> 1 byte, 00
+   cmd 20..22 INFER  p = four int8 measurements; cmd - 20 = engine (0 sequential, 1 parallel,
+                     2 systolic)  -> hidden (4 x int32), scores (3 x int32), species, engine,
+                     cycles: whole run, layer 1, layer 2 (3 x u16)   [36 bytes]
+   cmd FF NACK     -> the refused cmd and a reason (01 busy, 02 not trained yet, 03 the 8-bit
+                      network is not loaded)
+After training, the 8-bit version of the learned network (training/fpga_trainer_model/
+quantise_for_inference.py) is written to the chip with 15 LOADW requests. INFER then runs it on
+the matrix engines, exactly as Mode A does, without loading another bitstream.
 """
 import argparse
 import struct
@@ -38,8 +46,12 @@ import fixed_point_trainer as fp    # noqa: E402  the integer model of the chip
 REQUEST_HEADER = b'\xA5\x7C'
 RESPONSE_HEADER = b'\x7C\xA5'
 CMD_TRAIN, CMD_STATUS, CMD_CLASSIFY, CMD_DUMP, CMD_NACK = 0x01, 0x02, 0x03, 0x04, 0xFF
+CMD_LOAD_FIRST, WORD_COUNT, CMD_INFER_FIRST = 0x10, 15, 0x20
 PAYLOAD_LENGTH = {CMD_TRAIN: 1, CMD_STATUS: 5, CMD_CLASSIFY: 13, CMD_DUMP: 84, CMD_NACK: 2}
-REASONS = {1: 'the chip is busy', 2: 'the chip has not been trained yet'}
+PAYLOAD_LENGTH.update({CMD_LOAD_FIRST + i: 1 for i in range(WORD_COUNT)})
+PAYLOAD_LENGTH.update({CMD_INFER_FIRST + e: 36 for e in range(3)})
+REASONS = {1: 'the chip is busy', 2: 'the chip has not been trained yet',
+           3: 'the 8-bit network is not loaded (train first)'}
 
 
 def checksum(data):
@@ -59,6 +71,34 @@ def train_request(seed, epochs):
 
 def classify_request(x):
     return request(CMD_CLASSIFY, struct.pack('<4b', *nc.validate(list(x))))
+
+
+def param_words(model):
+    """The 8-bit network as the 15 four-byte words LOADW writes (order: see nn_inference_core)."""
+    l1, l2 = model['layer1'], model['layer2']
+    words = [struct.pack('<4b', *row) for row in l1['weights']]
+    words += [struct.pack('<i', b) for b in l1['bias']]
+    words.append(struct.pack('<I', l1['shift']))
+    words += [struct.pack('<4b', *row) for row in l2['weights'][:3]]
+    words += [struct.pack('<i', b) for b in l2['bias']]
+    assert len(words) == WORD_COUNT
+    return words
+
+
+def load_requests(model):
+    return [request(CMD_LOAD_FIRST + i, w) for i, w in enumerate(param_words(model))]
+
+
+def infer_request(engine, x):
+    if engine not in (0, 1, 2):
+        raise ValueError('engine must be 0 (sequential), 1 (parallel) or 2 (systolic)')
+    return request(CMD_INFER_FIRST + engine, struct.pack('<4b', *nc.validate(list(x))))
+
+
+def decode_infer(payload):
+    v = struct.unpack('<4i3iBBHHH', payload)
+    return {'hidden': list(v[0:4]), 'scores': list(v[4:7]), 'decision': v[7], 'engine': v[8],
+            'cycles': v[9], 'cycles_l1': v[10], 'cycles_l2': v[11]}
 
 
 def parse_response(packet):
@@ -121,6 +161,8 @@ class Board:
         cmd, payload = parse_response(head + self._read(length + 1, deadline))
         if cmd == CMD_NACK:
             raise RuntimeError(f'Command {payload[0]:02X} refused: {REASONS.get(payload[1], payload[1])}')
+        if cmd != packet[2]:
+            raise ValueError(f'Expected response for command {packet[2]:02X}, received {cmd:02X}')
         return cmd, payload
 
 

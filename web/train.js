@@ -32,6 +32,16 @@
     $("engineBox").hidden = v !== "A";
     $("stats").hidden = v !== "A";
     intro.textContent = v === "A" ? introA : introB;
+    $("tabTrain").classList.toggle("sel", v === "B");
+    $("tabClassify").classList.toggle("sel", v === "A");
+  }
+  // The two steps of Mode B: train, then classify with what was learned. Classify unlocks
+  // once the trained network is ready, and the user can switch freely in both directions.
+  function unlockClassify(on) {
+    const b = $("tabClassify");
+    b.disabled = !on;
+    b.title = on ? "Watch the chip classify a flower with the trained weights" : "Train the network first";
+    b.classList.toggle("ready", on);
   }
 
   // ---- diagram ------------------------------------------------------------------------
@@ -137,7 +147,7 @@
   function markStep(active) {
     [...$("stepsB").children].forEach((li, i) => { li.className = i < active ? "done" : i === active ? "active" : ""; });
   }
-  const pct = (a, b) => `${a} / ${b}  (${(100 * a / b).toFixed(1)}%)`;
+  const pct = (a, b) => `${(100 * a / b).toFixed(1)}%<small>${a} of ${b}</small>`;
 
   // ---- flower sliders -----------------------------------------------------------------
   let raw = M.examples[1].features.slice();
@@ -182,45 +192,43 @@
     return d;
   }
 
-  const backendName = () => (info && info.backend === "fpga" ? "FPGA" : "Python model of the chip");
-  let trained = false;
+  const backendName = () => (info && info.backend === "fpga" ? "FPGA" : "CPU");
   let initialNet = null;
   let finalNet = null;
   let poll = null;
-  let classifyTimer = null;
-  let classifyId = 0;
   let animModel = null;
-  let switchTimer = null;
 
   // ---- classify view: the systolic animation with the weights the chip learned -------
   // The animation is the Mode A page. It runs the learned weights converted to 8 bit (the
   // server does the conversion), and the server also asks the chip, so the page shows the
   // chip's own answer next to what the animation computes.
   async function prepareClassifyView() {
-    clearTimeout(switchTimer);
+    const run = playId;
     try {
       const m = await api("/trained_model");
+      if (run !== playId) return;
       animModel = Object.assign({}, NN_MODEL, m);
-      switchTimer = setTimeout(showClassify, 3500);   // leave the results on screen a moment
+      $("classifyCta").hidden = false;   // the user decides when to leave the results
+      unlockClassify(true);
     } catch (e) {
-      note(`Could not prepare the systolic view: ${e.message}`, true);
+      if (run === playId) note(`Could not prepare the classification view: ${e.message}`, true);
     }
   }
   function showClassify() {
     if (!animModel) return;
-    clearTimeout(switchTimer);
+    $("classifyCta").hidden = true;
     showView("A");
-    $("engineBox").hidden = true;      // the trained network is shown on the systolic engine only
-    $("backTrain").hidden = false;
-    intro.textContent = "The FPGA trained this network from random weights. Change the flower and the systolic engine " +
-      "runs it step by step. The badge shows the chip's own answer.";
-    window.bootAnimation(animModel, { raw: raw.slice(), autoplay: true });
+    $("engineBox").hidden = false;     // the board runs the trained network on any of the three engines
+    intro.textContent = "Choose a matrix engine and flower, then press Play to run the trained network.";
+    window.bootAnimation(animModel, { raw: raw.slice(), training: true });
   }
   function showTraining() {
     showView("B");
-    $("backTrain").hidden = true;
+    $("classifyCta").hidden = !animModel;
   }
-  $("backTrain").onclick = e => { e.preventDefault(); showTraining(); };
+  $("classifyBtn").onclick = showClassify;
+  $("tabTrain").onclick = showTraining;
+  $("tabClassify").onclick = showClassify;
 
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));
@@ -233,28 +241,6 @@
     x = raw.map((v, i) => quantise(v, M.features[i]));
     showInputs();
     resetNodes();
-    clearTimeout(classifyTimer);
-    if (trained) classifyTimer = setTimeout(classify, 150);
-    if (trained && animModel) showClassify();   // moving a slider after training opens the systolic view
-  }
-
-  async function classify() {
-    const mine = ++classifyId;
-    try {
-      const d = await api("/classify", { x });
-      if (mine !== classifyId) return;
-      d.h.forEach((v, i) => showNode(1, i, v, 150));
-      d.sums.forEach((v, k) => showNode(2, k, v, 6000));
-      nodes[2].forEach((n, k) => n.ring.setAttribute("opacity", k === d.decision ? 1 : 0));
-      outTags.forEach((t, k) => t.classList.toggle("win", k === d.decision));
-      markStep(4);
-      title(`Result: ${CLASSES[d.decision]}`);
-      say(`${CLASSES.map((c, k) => `${c} ${minus(d.sums[k])}`).join("\n")}\nHighest sum wins: ${CLASSES[d.decision]}.`);
-      note(`Computed by the ${d.backend === "fpga" ? "chip, using the weights it learned" : "Python model of the chip"}. Move the sliders to try other flowers.`);
-    } catch (e) {
-      if (mine !== classifyId) return;
-      note(e.message, true);
-    }
   }
 
   // ---- training ----------------------------------------------------------------------
@@ -340,12 +326,10 @@
   }
 
   function finish(st) {
-    trained = true;
     trainBtn.disabled = false;
     trainBtn.textContent = trainLabel();
     $("bar").parentNode.classList.remove("working");
     $("skipBtn").hidden = true;
-    classifyTimer = setTimeout(classify, 600);
     prepareClassifyView();
   }
 
@@ -391,8 +375,8 @@
       const h = hist[e];
       $("epochText").textContent = `Epoch ${e} of ${E}`;
       $("bar").style.width = `${100 * e / E}%`;
-      $("trainHits").textContent = pct(h.train_hits, st.train_total);
-      $("testHits").textContent = pct(h.test_hits, st.test_total);
+      $("trainHits").innerHTML = pct(h.train_hits, st.train_total);
+      $("testHits").innerHTML = pct(h.test_hits, st.test_total);
     };
 
     const reveal = () => {
@@ -467,8 +451,8 @@
     if (seed === null || epochs === null) { note("Seed: 1 to 65535 (or 0x0001 to 0xFFFF). Epochs: 1 to 500.", true); return; }
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
-    trained = false; initialNet = null; finalNet = null; ++morphId; ++classifyId; ++playId; skipNow = null;
-    clearTimeout(switchTimer); animModel = null;
+    initialNet = null; finalNet = null; ++morphId; ++playId; skipNow = null;
+    animModel = null; $("classifyCta").hidden = true; unlockClassify(false);
     resetNodes(); drawBlank();
     $("chartBox").hidden = true; $("sayB").hidden = false; $("testStrip").hidden = true; $("skipBtn").hidden = true;
     $("trainHits").textContent = "–"; $("testHits").textContent = "–";
@@ -506,6 +490,7 @@
       info = r.ok ? await r.json() : null;
     } catch (e) { info = null; }
     const training = info && info.mode === "training";
+    $("viewTabs").hidden = !training;
     showView(training ? "B" : "A");
     $("badgeB").textContent = backendName();
     trainBtn.textContent = trainLabel();
