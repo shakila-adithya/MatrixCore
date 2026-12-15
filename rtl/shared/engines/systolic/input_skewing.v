@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
-// At zero-based compute cycle t, inject A[i,t-i], B[t-j,j].
+
+// Feeds the grid edges: at clock t, row i gets A[i][t-i] and column i gets B[t-i][i], so values meet at the right cell.
 module input_skewing #(parameter N=4, parameter TW=(3*N-2<=1?1:$clog2(3*N-2))) (
     input wire active, input wire [TW-1:0] t,
     input wire [8*N*N-1:0] matrix_a,matrix_b,

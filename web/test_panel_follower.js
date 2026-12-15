@@ -1,4 +1,4 @@
-// Tests for panel.js (no browser needed). Run: node web/test_panel_follower.js
+// Tests for panel.js with a fake board.
 const assert = require("assert");
 const PanelFollower = require("./panel.js");
 

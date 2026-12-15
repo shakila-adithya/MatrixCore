@@ -1,32 +1,14 @@
-"""Integer-only model of the trainer that runs inside the FPGA (Mode B).
-
-Every operation here is one the hardware does, in the same order, with the same shifts and
-rounding, so the Verilog can be checked against it bit for bit. Pure Python standard library.
-
-    python training/fpga_trainer_model/fixed_point_trainer.py
-
-Network: 4 inputs -> 4 hidden (ReLU) -> 3 outputs, trained by per-flower gradient descent on
-the squared error against a one-hot target.
-
-Number formats (real value = integer / scale):
-    x      int8      scale 32     the four measurements, as in Mode A (quantize_features)
-    W      int16     scale 256    weights, 8 fraction bits
-    b      int32     scale 8192   biases, in the scale of a sum of W*x (256 * 32)
-    h, y   int       scale 32     hidden values and outputs (a sum >> 8)
-    target 32 for the right species, 0 for the others (1.0 and 0.0)
-"""
+"""Integer-only Python model of the trainer inside the FPGA. It does the same steps in the same order,
+so the Verilog can be checked against it bit for bit."""
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'software' / 'inference'))
 sys.path.insert(0, str(ROOT / 'training' / 'pc_trainer'))
-import run_inference as nc  # noqa: E402  quantize_features and the Mode A model
-import train as pc          # noqa: E402  the data loader and the split of the PC trainer
+import run_inference as nc
+import train as pc
 
-# Settings. Chosen by the TRAINING accuracy over 16 random seeds (every seed reached at least
-# 97% with these values); the test flowers were not used to pick them. A smaller shift (bigger
-# step) was unstable, and training much longer lets the hidden values grow and gets worse.
 DEFAULT_SEED = 0xACE1        # LFSR start value, must not be 0
 DEFAULT_EPOCHS = 100
 LR_SHIFT = 7                 # learning rate = 2**-7
@@ -58,8 +40,7 @@ def round_shift(value, shift):
 
 
 def fits(value):
-    """The hardware does its sums in 32 bits. This stops the model if a value would not fit,
-    because then the Verilog (which wraps around) and this model would disagree."""
+    """The hardware does its sums in 32 bits. This stops the model if a value would not fit,"""
     assert -2**31 <= value < 2**31, f'value {value} does not fit 32 bits'
     return value
 
@@ -70,8 +51,7 @@ def saturate(value, lo=W_MIN, hi=W_MAX):
 
 # ------------------------------------------------------------------ the network
 def initial_weights(seed):
-    """From scratch: each weight is the low byte of a fresh random number, minus 128
-    (about -0.5 .. +0.5). Order: W1 row by row, then W2 row by row. Biases start at 0."""
+    """From scratch: each weight is the low byte of a fresh random number, minus 128"""
     state = seed
     w1, w2 = [], []
     for rows, count in ((w1, HID), (w2, OUT)):
@@ -120,9 +100,7 @@ def accuracy(net, flowers):
 
 # ------------------------------------------------------------------ data
 def load_split(model=None):
-    """(train, test): lists of (int8 inputs, class). Same split as the PC trainer (fold 0 is
-    the test set). The training flowers are put in a fixed shuffled order, because gradient
-    descent on flowers sorted by species would forget the first species."""
+    """(train, test): lists of (int8 inputs, class). Same split as the PC trainer (fold 0 is"""
     import random
     m = model or nc.load_model()
     x, y, classes = pc.load_data()
@@ -136,8 +114,7 @@ def load_split(model=None):
 
 
 def train(seed=DEFAULT_SEED, epochs=DEFAULT_EPOCHS, split=None, on_epoch=None):
-    """Train from scratch. Returns the final network. on_epoch(epoch, net) is called after
-    every epoch (epoch counts from 1)."""
+    """Train from scratch. Returns the final network. on_epoch(epoch, net) is called after"""
     train_set, _ = split or load_split()
     net = initial_weights(seed)
     for epoch in range(1, epochs + 1):

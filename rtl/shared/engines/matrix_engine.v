@@ -1,14 +1,10 @@
 `timescale 1ns/1ps
 
-// Matrix multiplier with the architecture chosen by a parameter.
-//
-//   ENGINE = 0  sequential  one MAC unit, reused for every output
-//   ENGINE = 1  parallel    one MAC unit per output, values broadcast
-//   ENGINE = 2  systolic    values pass between neighbouring elements
-//
-// All three give the same result, only speed and size differ.
-// Interface: C = A x B for N x N signed 8-bit matrices, 32-bit results,
-// row-major packing. Pulse start for one cycle; done pulses when C is valid.
+// 4x4 matrix multiplier (C = A x B) with the design picked by ENGINE:
+//   0 = sequential (one MAC, small and slow)
+//   1 = parallel   (one MAC per output, fast and big)
+//   2 = systolic   (cells pass data to neighbours)
+// All three give the same answer. Pulse start, wait for done.
 module matrix_engine #(
     parameter N      = 4,
     parameter ENGINE = 2

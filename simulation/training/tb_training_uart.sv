@@ -1,10 +1,8 @@
 `timescale 1ns/1ps
 
-// End-to-end test of training_top through its UART pins, checked against the Python model
-// (trainer_vectors_pkg): the chip trains itself from scratch, reports progress, hands back its
-// weights, and classifies flowers, including the made-up demo flower.
-//
-// A scaled-down clock keeps the timeout short: 1 MHz clock, 10 kbaud (100 clocks per bit).
+// Tests the whole board top through its UART pins, against the Python model: train, poll progress,
+// read the weights back, classify, load the 8-bit network, and use the board buttons.
+// The clock is slowed to 1 MHz (10 kbaud) so the timeouts are short.
 module tb_training_uart;
     import trainer_vectors_pkg::*;
 
@@ -19,13 +17,14 @@ module tb_training_uart;
     reg clk = 1'b0;
     always #500 clk = ~clk;
 
+    // reset, board pins and signals
     reg  resetn = 1'b0;
     reg  rx = 1'b1;
     wire tx;
     reg btn_c = 0, btn_u = 0, btn_d = 0, btn_l = 0, btn_r = 0;
     reg [15:0] sw = 16'd0;
     wire [15:0] led_all;
-    wire [2:0]  led = dut.ctl_status;   // {error, success, busy} of the UART controller
+    wire [2:0]  led = dut.ctl_status;
 
     training_top #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(resetn),
@@ -34,7 +33,7 @@ module tb_training_uart;
         .SEG(), .DP(), .AN()
     );
 
-    // ---- Monitor: collects every byte the board transmits -------------
+    // monitor: collects every byte the board sends
     reg  [7:0] observed [0:127];
     integer    received = 0;
     wire [7:0] mon_data;
@@ -58,7 +57,6 @@ module tb_training_uart;
         end
     end
 
-    // ---- Sending --------------------------------------------------------
     task automatic send_byte(input [7:0] data);
         integer bitno;
         begin
@@ -89,10 +87,8 @@ module tb_training_uart;
         end
     endtask
 
-    // ---- Checking -------------------------------------------------------
     integer checks = 0;
 
-    // Waits for an answer with `length` payload bytes and checks header, command, checksum.
     task automatic get_response(input [7:0] cmd, input integer length);
         reg [7:0] sum;
         integer i;
@@ -107,7 +103,7 @@ module tb_training_uart;
             for (i = 0; i < length; i = i + 1) sum = sum ^ observed[3 + i];
             if (observed[length + 3] !== sum)
                 $fatal(1, "cmd %h: response checksum wrong", cmd);
-            // LED[0] (working) is on while the chip trains; success on, error off
+
             if (led[1] !== 1'b1 || led[2] !== 1'b0) $fatal(1, "LEDs after success: success on, error off; got %b", led);
             checks = checks + 1;
         end
@@ -137,10 +133,10 @@ module tb_training_uart;
         end
     endtask
 
-    // STATUS: flags, epoch, train hits, test hits
     reg [7:0]  st_flags;
     reg [15:0] st_epoch;
     reg [7:0]  st_train, st_test;
+    // helpers: send a request, read the answer
     task automatic read_status;
         begin
             send_request(CMD_STATUS, 32'd0, 1'b0);
@@ -182,7 +178,6 @@ module tb_training_uart;
         end
     endtask
 
-    // Starts training and waits for it to finish, polling STATUS like the PC does.
     integer polls;
     task automatic train_and_wait(input [15:0] the_seed, input int which);
         begin
@@ -191,7 +186,6 @@ module tb_training_uart;
             if (observed[3] !== 8'h00) $fatal(1, "TRAIN was not accepted");
             done_with_response();
 
-            // while it works, other commands are refused
             send_request(CMD_CLASSIFY, classify_input(0), 1'b0);
             expect_nack(CMD_CLASSIFY, 8'h01);
             send_request(CMD_TRAIN, {16'd1, the_seed}, 1'b0);
@@ -217,10 +211,7 @@ module tb_training_uart;
         end
     endtask
 
-    // ---- The 8-bit network on the matrix engines (LOADW / INFER) -------
-    // Reference: a separate core given the model's fixed weights (nn_vectors_pkg::model_word, made
-    // by the Python model), driven directly. Loading those same weights through the UART must make
-    // the chip answer identically, cycle counts included.
+    // reference core with the model's weights, to compare the board's 8-bit network against
     reg         ref_wr_en = 1'b0;
     reg  [3:0]  ref_wr_index = 4'd0;
     reg  [31:0] ref_wr_data = 32'd0;
@@ -240,7 +231,6 @@ module tb_training_uart;
         .busy(), .done(ref_done), .hidden_raw(ref_hidden), .scores(ref_scores), .decision(ref_decision)
     );
 
-    // after the reset ends, give the reference core the model's 15 words
     integer ref_w;
     initial begin
         wait (resetn);
@@ -296,17 +286,18 @@ module tb_training_uart;
     endtask
 
     integer w, e;
+    // the 8-bit network on the matrix engines (load words, then infer)
     task automatic matrix_engine_tests;
         begin
-            // nothing loaded yet
+
             send_request(8'h22, 32'h01020304, 1'b0);
             expect_nack(8'h22, 8'h03);
-            // 14 of 15 words are not enough
+
             for (w = 0; w < 14; w = w + 1) load_word(w);
             send_request(8'h20, 32'h01020304, 1'b0);
             expect_nack(8'h20, 8'h03);
             load_word(14);
-            // all three engines, several flowers
+
             for (e = 0; e < 3; e = e + 1) begin
                 infer_and_check(32'h0A_F6_12_F0, e[1:0]);
                 infer_and_check(32'h00_00_00_00, e[1:0]);
@@ -316,7 +307,7 @@ module tb_training_uart;
         end
     endtask
 
-    // ---- the board's own buttons (PANEL = cmd 05) ----
+    // the board's own buttons (PANEL command)
     reg signed [7:0] p_tenths [0:3];
     reg [7:0] p_sel, p_engine, p_seq, p_flags, p_engine_used, p_train_seq;
     reg [15:0] p_cycles, p_seed, p_epochs;
@@ -335,7 +326,7 @@ module tb_training_uart;
     task automatic press_c(input integer ms);
         begin btn_c = 1; repeat (ms * 1000) @(negedge clk); btn_c = 0; repeat (30000) @(negedge clk); end
     endtask
-    // press one of the arrow buttons (1 up, 2 down, 3 left, 4 right) long enough to pass the debounce
+
     task automatic press_arrow(input integer which);
         begin
             case (which) 1: btn_u = 1; 2: btn_d = 1; 3: btn_l = 1; default: btn_r = 1; endcase
@@ -352,7 +343,7 @@ module tb_training_uart;
     task automatic panel_buttons_tests;
         integer i;
         begin
-            // the panel knows the training the PC started, and the flower it starts with
+
             read_panel;
             if (p_tenths[0] !== 8'sd59 || p_tenths[1] !== 8'sd28 || p_tenths[2] !== 8'sd43 || p_tenths[3] !== 8'sd13)
                 $fatal(1, "panel: start flower");
@@ -360,7 +351,6 @@ module tb_training_uart;
             if (p_engine !== 8'd2 || p_train_seq !== 8'd0) $fatal(1, "panel: engine %0d, board trainings %0d", p_engine, p_train_seq);
             checks = checks + 1;
 
-            // Play on the chip's own network (the 8-bit weights are not loaded yet)
             seq0 = p_seq;
             sw = 16'd0;
             press_c(25);
@@ -373,13 +363,12 @@ module tb_training_uart;
             if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel class %0d, PC gets %0d", p_flags[1:0], uart_class);
             if (led_all !== 16'd0) $fatal(1, "panel: the LEDs are not used, got %b", led_all);
             done_with_response();
-            // a run the PC asked for is not an answer to the panel: the count and the answer stay put
+
             seq0 = p_seq;
             read_panel;
             if (p_seq !== seq0) $fatal(1, "panel: a PC CLASSIFY must not count as a panel answer");
             checks = checks + 1;
 
-            // after the PC loaded the 8-bit network, Play runs on the matrix engines by itself (systolic first)
             for (i = 0; i < 15; i = i + 1) load_word(i);
             read_panel;
             seq0 = p_seq;
@@ -397,8 +386,6 @@ module tb_training_uart;
             if (p_seq !== seq0 || p_cycles !== 16'd30) $fatal(1, "panel: a PC INFER must not change the panel's answer or cycle count");
             checks = checks + 1;
 
-            // Play classifies the flower the buttons have set now, not an old one: move petal length
-            // up by 2.0 cm (BTNR twice selects it) and compare with what the PC gets for the same x
             begin : MOVE_FLOWER
                 reg [31:0] x_before;
                 x_before = dut.panel_x;
@@ -419,7 +406,6 @@ module tb_training_uart;
                 checks = checks + 1;
             end
 
-            // one flip of SW0: sequential engine, 198 clocks
             flip_engine_switch;
             read_panel;
             if (p_engine !== 8'd0) $fatal(1, "panel: first flip should select the sequential engine, got %0d", p_engine);
@@ -430,7 +416,6 @@ module tb_training_uart;
             if (p_cycles !== 16'd198 || p_engine_used !== 8'd0) $fatal(1, "panel: sequential run took %0d clocks on engine %0d", p_cycles, p_engine_used);
             checks = checks + 1;
 
-            // Train from the board: the PC is told "busy", the 8-bit network is forgotten, the state shows the seed
             sw[15] = 1;
             btn_c = 1; repeat (25000) @(negedge clk); btn_c = 0; repeat (2000) @(negedge clk);
             send_request(CMD_CLASSIFY, classify_input(0), 1'b0);
@@ -456,15 +441,15 @@ module tb_training_uart;
         resetn = 1'b1;
         repeat (10) @(negedge clk);
 
-        // 1. before any training: nothing learned yet
         read_status();
+        // 1. before any training
         if (st_flags !== 8'h00 || st_epoch !== 16'd0) $fatal(1, "fresh chip should be idle, flags %h", st_flags);
         send_request(CMD_CLASSIFY, classify_input(0), 1'b0);
         expect_nack(CMD_CLASSIFY, 8'h02);
 
-        // 2. bad requests get no answer and light the error LED
         send_request(CMD_STATUS, 32'd0, 1'b1);
         expect_silence("bad checksum");
+        // 2. bad requests get no answer and light the error flag
         if (led !== 3'b100) $fatal(1, "Bad checksum should light the error LED, got %b", led);
         send_request(8'h55, 32'd0, 1'b0);
         expect_silence("unknown command");
@@ -473,37 +458,35 @@ module tb_training_uart;
         send_byte(8'hA5);
         send_byte(8'hA5);
         send_byte(8'h13);
-        read_status();       // still works after junk
+        read_status();
 
-        // 3. a stalled request times out
         send_byte(8'hA5);
         send_byte(8'h7C);
         send_byte(CMD_STATUS);
         repeat (TIMEOUT_CYCLES + 2000) @(negedge clk);
+        // 3. a stalled request times out
         if (led !== 3'b100) $fatal(1, "Timeout should light the error LED, got %b", led);
         if (received !== 0) $fatal(1, "Timed-out request must not be answered");
         checks = checks + 1;
 
-        // 4. train from scratch on the chip, then read back and use the result
+        // 4. train from scratch, then read back and classify
         train_and_wait(SEED_A, 0);
         check_dump(0);
         for (i = 0; i < CLASSIFY_COUNT; i = i + 1) classify_and_check(i);
 
-        // 5. the made-up demo flower: the chip says what the Python model says
         $display("demo flower (6.1 2.8 4.6 1.4 cm): the trained chip says species %0d (checked above)", classify_class(NEW_SAMPLE_CLASSIFY_INDEX));
 
-        // 5b. the 8-bit network on the matrix engines, loaded over the UART
+        // 5. the 8-bit network on the matrix engines
         matrix_engine_tests();
 
-        // 6. another random start learns a different network, also exactly as the model says
+        // 6. another random start
         train_and_wait(SEED_B, 1);
         check_dump(1);
 
-        // 7. a new TRAIN forgot the loaded words
         send_request(8'h22, 32'h01020304, 1'b0);
         expect_nack(8'h22, 8'h03);
 
-        // 8. the buttons, with the PC watching
+        // 7. the buttons, with the PC watching
         panel_buttons_tests();
 
         $display("ALL TRAINING UART TESTS PASSED: %0d exact checks", checks);

@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// Tests the MAC unit and the systolic cell.
 module tb_mac_pe;
     reg clk=0; always #5 clk=~clk;
     reg reset=1,clear=0,av=0,bv=0;

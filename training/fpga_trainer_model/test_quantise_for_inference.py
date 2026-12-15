@@ -1,5 +1,4 @@
-"""Tests for the 16-bit -> 8-bit conversion of learned weights.
-Run: python training/fpga_trainer_model/test_quantise_for_inference.py"""
+"""Tests for quantise_for_inference.py."""
 import sys
 import unittest
 from pathlib import Path
@@ -50,9 +49,6 @@ class Conversion(unittest.TestCase):
         self.assertGreaterEqual(r['int8_test'] / r['test_total'], 0.90)
 
     def test_a_rescaled_network_keeps_almost_all_its_answers(self):
-        # big diagonal weights: the conversion only rescales, so nearly every flower keeps its
-        # species. A few differ legitimately: a value of 1 on the chip's finer scale rounds to
-        # 0 in 8 bits, and Mode 1 clamps hidden values at 127.
         big = 20000
         net = {'w1': [[big if i == j else 0 for i in range(4)] for j in range(4)], 'b1': [0] * 4,
                'w2': [[big if i == j else 0 for i in range(4)] for j in range(3)], 'b2': [0] * 3}

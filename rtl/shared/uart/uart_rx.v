@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// UART receiver (8N1). Gives one byte on data with a valid pulse, or frame_error if the stop bit is wrong.
 module uart_rx #(parameter CLK_HZ=100000000, BAUD=115200)(
     input wire clk,reset,rx, output reg [7:0] data,output reg valid,frame_error);
     localparam CPB=(CLK_HZ+BAUD/2)/BAUD;
@@ -8,6 +10,7 @@ module uart_rx #(parameter CLK_HZ=100000000, BAUD=115200)(
     integer count;
     reg [2:0] bit_index;
     reg [7:0] shift;
+    // synchronise the rx pin (it is asynchronous)
     always @(posedge clk) begin
         if(reset) sync<=2'b11; else sync<={sync[0],rx};
     end

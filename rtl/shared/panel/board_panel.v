@@ -1,33 +1,21 @@
 `timescale 1ns/1ps
 
-// The board's front panel, for the design in which the chip trains itself.
+// The board's buttons, switches and display.
 //
-//   BTNL / BTNR   previous / next measurement (sepal length, sepal width, petal length, petal width)
-//   BTNU / BTND   +0.1 / -0.1 cm on the selected one (hold to repeat), within the page's slider range
-//   BTNC          Play: classify the flower.  Mode B with SW15 up: train instead.
-//   SW0           engine: every flip moves to the next matrix engine (sequential, parallel, systolic, ...)
-//   SW15          Mode B: BTNC trains (up) or classifies (down)
+//   BTNL / BTNR  pick the measurement (sepal length, sepal width, petal length, petal width)
+//   BTNU / BTND  +0.1 / -0.1 cm (hold to repeat)
+//   BTNC         classify the flower, or train if SW15 is up
+//   SW0          every flip picks the next matrix engine
 //
-// The 7-segment display shows, on the left, the measurement being edited with its value ("PL 4.6" =
-// petal length 4.6 cm; L = length, u = width) and, on the right, the species number: 0 setosa,
-// 1 versicolor, 2 virginica, or "-" before the first answer. The LEDs are not used. For 1.5 s after an engine flip the right half names the engine instead:
-// SEq (sequential), PAr (parallel), SYS (systolic).
+// Display: left side shows the measurement and its value (PL 4.6), right side shows the species
+// (0 setosa, 1 versicolor, 2 virginica, - before any answer). After an engine flip it shows the
+// engine name (SEq, PAr, SYS) for a moment.
 //
-// The panel only raises requests (one clock pulse); whoever owns the core (core_arbiter,
-// trainer_arbiter) decides when they run. Mode B Play is ignored until the chip has been trained,
-// and uses the 8-bit matrix engines as soon as the PC has loaded them (else the chip's own network).
-// The measurements are kept in tenths of a cm, like the page's sliders, and panel_features_rom
-// (generated from the model file) turns them into the network's int8 inputs. A training started here
-// uses a seed taken from a free-running counter at the press, and 100 epochs.
-//
-// state_out (16 bytes, little endian) is what the PC reads with its PANEL request:
-//   byte 0..3 the four measurements in tenths of a cm (int8), 4 selected measurement,
-//   5 engine, 6 count of answers (wraps), 7 flags {trained, has_cycles, 0, 0, SW15, has_result,
-//   decision[1:0]}, 8..9 cycles of the last answer, 10 engine that ran it,
-//   11..12 seed of the last training started here, 13..14 its epochs, 15 count of trainings started here
+// The panel only raises one-clock requests; the arbiters decide when they run.
+// Play is ignored until the chip has trained. state_out is what the PC reads with the PANEL request.
 module board_panel #(
     parameter CLK_HZ = 100000000,
-    parameter MODE   = 0           // 1 = the trainer's panel (the only one in use)
+    parameter MODE   = 0
 ) (
     input  wire         clk,
     input  wire         reset,
@@ -35,23 +23,21 @@ module board_panel #(
     input  wire         btn_c, btn_u, btn_d, btn_l, btn_r,
     input  wire [15:0]  sw,
 
-    // what the panel asks for
-    output wire [31:0]  x,                 // 4 x int8
+    output wire [31:0]  x,
     output wire [1:0]   engine,
-    output reg          run_req,           // classify, one clock pulse
-    output reg          train_req,         // train, one clock pulse
+    output reg          run_req,
+    output reg          train_req,
     output reg  [15:0]  train_seed,
     output wire [15:0]  train_epochs,
-    output wire         use_engines,       // classify on the 8-bit matrix engines
+    output wire         use_engines,
 
-    // what happened to the panel's own requests (answers to the PC's requests are not passed in)
-    input  wire         result_valid,      // pulse: an answer is ready
+    input  wire         result_valid,
     input  wire [1:0]   result_decision,
     input  wire         result_has_cycles,
     input  wire [15:0]  result_cycles,
     input  wire [1:0]   result_engine,
     input  wire         train_busy,
-    input  wire         train_done,        // pulse
+    input  wire         train_done,
     input  wire         engines_loaded,
 
     output wire [127:0] state_out,
@@ -61,34 +47,41 @@ module board_panel #(
     output wire [15:0]  led
 );
 
-    // ---- character codes (same as seven_seg_driver) ----
     localparam [4:0] C_BLANK = 5'd10, C_DASH = 5'd11, C_A = 5'd12, C_E = 5'd16, C_G = 5'd18,
                      C_I = 5'd19, C_L = 5'd20, C_O = 5'd21, C_P = 5'd22, C_R = 5'd23, C_S = 5'd24,
                      C_T = 5'd25, C_V = 5'd27, C_LOWU = 5'd29, C_Q = 5'd30, C_Y = 5'd31;
 
-    // ---- buttons ----
     wire step_c, step_u, step_d, step_l, step_r;
+    // one filter per button
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_c (.clk(clk), .reset(reset), .raw(btn_c), .step(step_c), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(1)) f_u (.clk(clk), .reset(reset), .raw(btn_u), .step(step_u), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(1)) f_d (.clk(clk), .reset(reset), .raw(btn_d), .step(step_d), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_l (.clk(clk), .reset(reset), .raw(btn_l), .step(step_l), .level());
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_r (.clk(clk), .reset(reset), .raw(btn_r), .step(step_r), .level());
 
-    // ---- the engine switch: every flip (up or down) moves to the next engine ----
+    // SW15 is asynchronous, so it goes through two flip-flops first
+    (* ASYNC_REG = "TRUE" *) reg [1:0] sw15_sync;
+    wire sw15 = sw15_sync[1];
+    always @(posedge clk) begin
+        if (reset) sw15_sync <= 2'b00;
+        else       sw15_sync <= {sw15_sync[0], sw[15]};
+    end
+
+    // SW0: every flip (up or down) is one step to the next engine
     wire engine_switch;
     button_filter #(.CLK_HZ(CLK_HZ), .REPEAT(0)) f_engine (.clk(clk), .reset(reset), .raw(sw[0]), .step(), .level(engine_switch));
     reg        engine_switch_d;
-    reg  [1:0] engine_sel;            // 0 sequential, 1 parallel, 2 systolic
-    reg [31:0] engine_show;           // clocks left to name the engine on the display
-    reg [31:0] boot_hold;             // the first flip after power-up is the switch's position, not a flip
+    reg  [1:0] engine_sel;
+    reg [31:0] engine_show;
+    reg [31:0] boot_hold;
     wire       flipped = (engine_switch != engine_switch_d) && boot_hold == 0;
 
-    // ---- the flower, in tenths of a cm ----
+    // the flower in tenths of a cm, converted to int8 one value per clock
     wire [35:0] range_min, range_max, defaults;
     wire signed [7:0] q;
-    reg  [35:0] tens;                 // 4 x signed 9 bit
+    reg  [35:0] tens;
     reg  [1:0]  sel;
-    reg  [1:0]  rr;                   // which measurement is being converted this clock
+    reg  [1:0]  rr;
     reg  [31:0] x_reg;
 
     wire signed [8:0] t_rr  = tens[9*rr  +: 9];
@@ -137,7 +130,7 @@ module board_panel #(
         end
     end
 
-    // ---- requests ----
+    // requests from BTNC; the training seed comes from a free-running counter
     reg [15:0] free_run;
     reg [7:0]  train_seq;
     reg [15:0] last_seed;
@@ -153,19 +146,19 @@ module board_panel #(
             run_req <= 1'b0;
             train_req <= 1'b0;
             if (step_c) begin
-                if (MODE == 1 && sw[15]) begin
+                if (MODE == 1 && sw15) begin
                     train_req  <= 1'b1;
                     train_seed <= (free_run == 16'd0) ? 16'hACE1 : free_run;
                     last_seed  <= (free_run == 16'd0) ? 16'hACE1 : free_run;
                     train_seq  <= train_seq + 1'b1;
                 end else if (MODE == 0 || trained) begin
-                    run_req <= 1'b1;       // Mode B: nothing to classify with until the chip has trained
+                    run_req <= 1'b1;
                 end
             end
         end
     end
 
-    // ---- the last answer ----
+    // the last answer (only answers to this panel's own requests)
     reg        have_result, has_cycles;
     reg [1:0]  decision, used_engine;
     reg [15:0] cycles;
@@ -179,7 +172,7 @@ module board_panel #(
             train_busy_d <= 1'b0;
         end else begin
             train_busy_d <= train_busy;
-            if (train_busy && !train_busy_d) begin   // a new training forgets the old answer
+            if (train_busy && !train_busy_d) begin
                 have_result <= 1'b0;  has_cycles <= 1'b0;  trained <= 1'b0;
             end
             if (train_done) trained <= 1'b1;
@@ -194,14 +187,14 @@ module board_panel #(
         end
     end
 
+    // what the PC sees with PANEL (16 bytes)
     assign state_out = {train_seq, 16'd100, last_seed,
                         6'd0, used_engine, cycles,
-                        trained, has_cycles, 2'b00, sw[15], have_result, decision,
+                        trained, has_cycles, 2'b00, sw15, have_result, decision,
                         run_seq, 6'd0, engine, 6'd0, sel,
                         tens[27 +: 8], tens[18 +: 8], tens[9 +: 8], tens[0 +: 8]};
 
-    // ---- display ----
-    // left half: tag and value
+    // display: left half is the measurement, right half the species or engine name
     wire        negative = t_sel[8];
     wire [8:0]  magnitude = negative ? -t_sel : t_sel;
     wire [3:0]  whole = magnitude / 10;
@@ -213,20 +206,19 @@ module board_panel #(
     end
     wire [4:0] whole_char = negative ? C_DASH : {1'b0, whole};
 
-    // right half: the engine for a moment after a flip, else the species
     reg [4:0] r3, r2, r1, r0;
     always @* begin
         r3 = C_DASH; r2 = C_DASH; r1 = C_DASH; r0 = C_DASH;
         if (engine_show != 0) begin
             r0 = C_BLANK;
             case (engine_sel)
-                2'd0:    begin r3 = C_S; r2 = C_E; r1 = C_Q; end   // SEq
-                2'd1:    begin r3 = C_P; r2 = C_A; r1 = C_R; end   // PAr
-                default: begin r3 = C_S; r2 = C_Y; r1 = C_S; end   // SYS
+                2'd0:    begin r3 = C_S; r2 = C_E; r1 = C_Q; end
+                2'd1:    begin r3 = C_P; r2 = C_A; r1 = C_R; end
+                default: begin r3 = C_S; r2 = C_Y; r1 = C_S; end
             endcase
         end else begin
             r3 = C_BLANK; r2 = C_BLANK; r1 = C_BLANK;
-            r0 = have_result ? {3'b000, 2'b00, decision} : C_DASH;   // species number 0, 1 or 2
+            r0 = have_result ? {3'b000, 2'b00, decision} : C_DASH;
         end
     end
 
@@ -237,7 +229,6 @@ module board_panel #(
         .seg_n(seg_n), .dp_n(dp_n), .an_n(an_n)
     );
 
-    // ---- LEDs: not used ----
     assign led = 16'd0;
 
 endmodule

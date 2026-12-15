@@ -1,6 +1,4 @@
-// Loads the page scripts in order: panel.js (follows the board's buttons), app.js (the animation,
-// used by both modes) and train.js
-// (the training page, which decides at start-up whether this server is Mode A or Mode B).
+// Loads the page scripts in order: panel.js, app.js, then train.js.
 (async () => {
   for (const src of ["panel.js", "app.js", "train.js"]) {
     await new Promise((resolve, reject) => {

@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// Tests all three matrix engines against a plain software multiply.
 module engine_check #(parameter N=4)(output reg finished=0);
     reg clk=0; always #5 clk=~clk;
     reg reset=1,start=0;
@@ -26,7 +28,7 @@ module engine_check #(parameter N=4)(output reg finished=0);
             @(negedge clk); start=1;
             @(posedge clk); #1;
             if(!(busy0&&busy1&&busy2)) $fatal(1,"N=%0d start not accepted",N);
-            @(negedge clk); start=0; a='1; b='0; // test input capture
+            @(negedge clk); start=0; a='1; b='0;
             elapsed=0; l0=0; l1=0; l2=0;
             while(l0==0 || l1==0 || l2==0) begin
                 @(posedge clk); #1; elapsed=elapsed+1;
@@ -57,7 +59,7 @@ module engine_check #(parameter N=4)(output reg finished=0);
             for(i=0;i<N*N;i=i+1) begin a[8*i+:8]=$urandom; b[8*i+:8]=$urandom; end
             run_case(q+5);
         end
-        // Abort a job with synchronous reset, then verify recovery.
+
         a='1; b='1; start=1;
         @(negedge clk); start=0; reset=1;
         @(posedge clk); #1;

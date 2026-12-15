@@ -1,12 +1,7 @@
 `timescale 1ns/1ps
 
-// One push button, made safe for a design: synchronised to the clock, debounced, and turned
-// into single-clock pulses.
-//
-//   step   one pulse when the button is pressed, then (REPEAT = 1) more pulses while it is held:
-//          the first after REPEAT_DELAY_MS, then every REPEAT_SLOW_MS, and every REPEAT_FAST_MS
-//          after SLOW_STEPS repeats
-//   level  the debounced state of the button (1 = held down)
+// Cleans up one push button: synchronises it, removes bounce, and gives a one-clock pulse (step) per press.
+// With REPEAT = 1 it keeps pulsing while the button is held. level is the stable button state.
 module button_filter #(
     parameter CLK_HZ          = 100000000,
     parameter DEBOUNCE_MS     = 20,
@@ -29,6 +24,7 @@ module button_filter #(
     localparam integer SLOW       = PER_MS * REPEAT_SLOW_MS;
     localparam integer FAST       = PER_MS * REPEAT_FAST_MS;
 
+    // two flip-flops to bring the pin into the clock domain
     (* ASYNC_REG = "TRUE" *) reg [1:0] sync;
     reg [31:0] stable_count;
     reg [31:0] hold_count;
@@ -48,7 +44,7 @@ module button_filter #(
             step <= 1'b0;
             sync <= {sync[0], raw};
 
-            // the input has to stay different from `level` for the whole debounce time
+            // the pin must stay different from level for the whole debounce time
             if (sync[1] == level) begin
                 stable_count <= 32'd0;
             end else if (stable_count >= DEBOUNCE - 1) begin

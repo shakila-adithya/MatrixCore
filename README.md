@@ -56,7 +56,7 @@ All three give identical results. `training_top` builds all three into one bitst
 | [training/](training/) | `pc_trainer/` (the float trainer and `iris.csv`) and `fpga_trainer_model/` (the integer model of the on-chip trainer, and the 16-bit to 8-bit conversion) |
 | [web/](web/) | The animated demo page |
 | [software/matrix_only/](software/matrix_only/) | The earlier plain-matrix host tool |
-| [scripts/](scripts/) and [constraints/](constraints/) | Build and test scripts, plus board pin and clock constraints |
+| [scripts/](scripts/) and [constraints/](constraints/) | `vivado/` (build and program the board), `test/` (run the tests), `generate/` (rebuild the generated files), plus board pin and clock constraints |
 
 ## Training and the model file
 
@@ -64,7 +64,7 @@ All three give identical results. `training_top` builds all three into one bitst
 
 ```bash
 python training/pc_trainer/train.py                           # retrain, prints accuracy and writes the model
-python scripts/generate_nn_artifacts.py            # regenerate the Verilog ROMs, web/model.js and the test vectors
+python scripts/generate/generate_nn_artifacts.py            # regenerate the Verilog ROMs, web/model.js and the test vectors
 ```
 
 The generator writes `web/model.js`, `simulation/shared/nn_vectors_pkg.sv` (test vectors and the model's 15 weight words), `rtl/shared/panel/panel_features_rom.v`, `rtl/training/train_data_rom.v` and `simulation/training/trainer_vectors_pkg.sv`. The test run fails (`--check`) if any of them is out of date, so the Python model, the hardware and the web page cannot drift apart.
@@ -85,7 +85,7 @@ Weights are 16-bit with 8 fraction bits, so tiny updates are not lost. Random st
 **Without the board (simulation)**, the whole story through the UART pins: train, poll progress, read the weights back, classify flowers including the made-up one:
 
 ```bash
-bash scripts/run_training_verification.sh
+bash scripts/test/run_training_verification.sh
 python software/training/train_on_fpga.py                  # the Python model of the chip, in the terminal
 python software/training/training_server.py                # the same, with the web page (below)
 ```
@@ -93,9 +93,9 @@ python software/training/training_server.py                # the same, with the 
 **On the Nexys A7-100T.** Needs Vivado with Artix-7 support. The board is wired to the PC over its USB cable (JTAG and serial share it).
 
 ```bash
-vivado -mode batch -source scripts/create_project.tcl
-vivado -mode batch -source scripts/build_bitstream.tcl          # about 5-15 minutes
-vivado -mode batch -source scripts/program_board.tcl -tclargs build/training/training_top.bit
+vivado -mode batch -source scripts/vivado/create_project.tcl
+vivado -mode batch -source scripts/vivado/build_bitstream.tcl          # about 5-15 minutes
+vivado -mode batch -source scripts/vivado/program_board.tcl -tclargs build/training/training_top.bit
 # press CPU RESET, then:
 python software/training/train_on_fpga.py --port COM5
 ```
@@ -141,8 +141,8 @@ Without a PC, the chip can train and classify on its own network. The 8-bit matr
 From Bash with Icarus Verilog and Python 3 installed:
 
 ```bash
-bash scripts/run_iverilog_regression.sh    # everything
-bash scripts/run_training_verification.sh  # the network, the panel and the trainer (the design itself)
+bash scripts/test/run_iverilog_regression.sh    # everything
+bash scripts/test/run_training_verification.sh  # the network, the panel and the trainer (the design itself)
 ```
 
 | Suite | What it checks |

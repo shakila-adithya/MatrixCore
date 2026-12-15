@@ -1,8 +1,6 @@
-# Program the Nexys A7 over USB (JTAG) with a bitstream.
+# Loads a bitstream onto the board over USB. Press CPU RESET afterwards.
 #
-#   vivado -mode batch -source scripts/program_board.tcl -tclargs build/training/training_top.bit
-#
-# Then press the board's CPU RESET button once.
+#   vivado -mode batch -source scripts/vivado/program_board.tcl -tclargs build/training/training_top.bit
 if {![info exists argv] || [llength $argv] < 1} {error "Give the .bit file"}
 set bit [file normalize [lindex $argv 0]]
 if {![file exists $bit]} {error "No such file: $bit"}

@@ -1,7 +1,10 @@
 `timescale 1ns/1ps
+
+// Parallel matrix multiplier: every output has its own MAC, so all of them finish together (about 6 clocks for 4x4).
 module parallel_matrix_multiplier #(parameter N=4)(input wire clk,reset,start,
     input wire [8*N*N-1:0] matrix_a,matrix_b,
     output reg [32*N*N-1:0] matrix_c,output wire busy,output reg done);
+    // states: wait, clear the MACs, multiply-add along k, store the results
     localparam IDLE=0,CLEAR=1,COMPUTE=2,STORE=3;
     localparam KW=(N<=1?1:$clog2(N));
     reg [1:0] state;

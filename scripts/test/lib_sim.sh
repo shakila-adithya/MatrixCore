@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Shared helpers for the Icarus Verilog scripts. Source this file, do not run it.
-#
-# Provides:  BUILD, LOG, run_test <testbench> <expected last PASS line>
-# Compiles every .v file under rtl/ (all subfolders) with the testbench. A testbench is found
-# by name anywhere under simulation/, and every *_pkg.sv (generated vectors) is compiled first.
+# Helpers for the test scripts (source this file, do not run it).
+# run_test <testbench> <expected last line> compiles all rtl/ with that testbench in Icarus Verilog,
+# runs it, and checks that the expected line was printed.
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 for tool in iverilog vvp python3; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }
@@ -17,7 +15,7 @@ LOG="reports/verification/${SUITE}/$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$BUILD" "$LOG"
 { iverilog -V; vvp -V; python3 --version; } > "$LOG/tool_versions.log" 2>&1
 
-# All RTL, in a stable order. The generated vectors package must be compiled first.
+# all RTL in a fixed order; the generated vector packages are compiled first
 rtl_sources() { find rtl -name '*.v' | sort; }
 sim_packages() { find simulation -name '*_pkg.sv' | sort; }
 

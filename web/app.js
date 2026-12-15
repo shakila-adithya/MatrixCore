@@ -1,16 +1,9 @@
+// The animated systolic view: shows the network running on the matrix engine, stage by stage.
+// Weights come from model.js (or from the chip after training).
 (() => {
-  // boot(model, options) builds the whole animation for one model. It can be called again with
-  // another model (the training page does that with the weights the FPGA just learned): the
-  // previous run is cancelled and every element is rebuilt.
-  //   options.raw       flower measurements (cm) to start with
-  //   options.autoplay  start the animation straight away
   let cancelPrevious = null;
   function boot(M, options = {}) {
   if (cancelPrevious) cancelPrevious();
-  // ---- The network: 4 measurements -> 4 hidden neurons (ReLU) -> 3 species ----
-  // Everything about the model (weights, biases, scaling, names, accuracy) comes from
-  // model.js, which is generated from software/inference/nn_model.json. Both weight matrices are
-  // padded to 4x4, the size MatrixCore works on.
   const INPUTS = M.features.map(f => f.name);
   const HIDDEN = M.hidden_names;
   const CLASSES = M.classes;
@@ -402,7 +395,7 @@
 
   // ---- Optional check against the Python server (CPU or FPGA) ------------
   let checkId = 0;
-  let chipAnswer = null;   // set when the server also asks the chip (the training page)
+  let chipAnswer = null;
   const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
     const mine = ++checkId;
@@ -461,7 +454,7 @@
   function changed() {
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
-    checkId++;           // drop any answer still on its way for the old flower
+    checkId++;
   }
 
   $("inputs").replaceChildren();
@@ -509,9 +502,6 @@
   });
 
   reset();
-  // ---- The board's own buttons (rtl/shared/panel/board_panel.v, panel.js) -------------
-  // panel.js turns what the buttons and the switch do into events; this page follows them: the
-  // sliders move, the engine selector follows the switch, and Play on the board plays here.
   const ENGINE_NAMES = ["sequential", "parallel", "systolic"];
   const boardListeners = {
     "board-flower": e => {
@@ -524,14 +514,13 @@
       if (name && name !== engineMode) { setEngine(name); reset(); checkId++; }
     },
     "board-play": () => {
-      if ($("viewA").hidden) return;     // the training page shows its own result (train.js)
+      if ($("viewA").hidden) return;
       clearTimeout(rerun);
       reset();
       rerun = setTimeout(() => runStages(true), 200);
     },
   };
   Object.entries(boardListeners).forEach(([name, fn]) => window.addEventListener(name, fn));
-  // a page built after the board's first state (the training page builds this one late) catches up
   const known = window.panelFollower && window.panelFollower.last;
   if (known && known.tenths && !options.raw) {
     boardListeners["board-flower"]({ detail: { raw: known.tenths.map(t => t / 10) } });

@@ -1,10 +1,7 @@
 `timescale 1ns/1ps
 
-// Checks trainer_core against the Python integer model (trainer_vectors_pkg), bit for bit:
-//   - the weights after epoch 1, 2, 5 and 100 when training from scratch with seed A
-//   - the final weights and the number of right answers (train and test)
-//   - classifying six flowers with the trained weights (sums and species)
-//   - a second random start (seed B) reaches its own exact final weights
+// Tests trainer_core against the Python model, bit for bit: weights after 1, 2, 5 and 100 epochs,
+// final scores for two seeds, and classifying flowers (including ties).
 module tb_trainer_core;
     import trainer_vectors_pkg::*;
 
@@ -40,7 +37,6 @@ module tb_trainer_core;
     wire [671:0] network = {b2_flat, w2_flat, b1_flat, w1_flat};
     integer checks = 0;
 
-    // ---- start training and check along the way
     integer next_checkpoint;
     task automatic train_and_check(input [15:0] the_seed, input int which, input bit check_epochs);
         begin
@@ -103,10 +99,8 @@ module tb_trainer_core;
         train_and_check(SEED_A, 0, 1'b1);
         for (i = 0; i < CLASSIFY_COUNT; i = i + 1) classify_and_check(i);
 
-        // a second random start gives its own exact result
         train_and_check(SEED_B, 1, 1'b0);
 
-        // the first network is gone: seed A again reproduces seed A exactly
         train_and_check(SEED_A, 0, 1'b0);
 
         $display("ALL TRAINER CORE TESTS PASSED: %0d exact checks", checks);

@@ -1,24 +1,7 @@
-"""Serve the demo page for Mode B (the FPGA trains itself) and answer its requests.
+"""Serves the demo web page and talks to the board (or the Python model of it).
 
-    python software/training/training_server.py                 # Python model of the chip
-    python software/training/training_server.py --port COM5     # the real board (training bitstream)
-
-Requests the page makes:
-    GET  /mode       {"mode": "training", "backend": "cpu" | "fpga"}
-    POST /train      {"seed": 44257, "epochs": 100}   start training from random weights
-    GET  /status     progress, accuracy, and the weights before and after training
-    POST /classify   {"x": [4 int8]}                  run the trained network on a flower
-    POST /forward    {"x": [4 int8], "engine": 0|1|2}  the same flower for the animation: the chip's
-                     answer plus the 8-bit version of the learned weights, which the board runs on
-                     the chosen matrix engine (it gets them right after training, LOADW)
-    GET  /panel      what the buttons and switches on the board did (the page follows them)
-    GET  /trained_model  the learned weights converted to 8-bit, in Mode 1's model format, so the
-                     page can show them in the systolic animation
-
-Without --port the Python integer model of the chip does the work (same arithmetic, proven
-bit for bit against the Verilog in simulation). With --port every step runs on the board, and
-the weights read back from the chip are compared with the model.
-"""
+    python software/training/training_server.py              # Python model only
+    python software/training/training_server.py --port COM5  # the real board"""
 import argparse
 import copy
 import json
@@ -35,7 +18,7 @@ import quantise_for_inference as quant  # noqa: E402
 fp, nc = host.fp, host.nc
 WEB = Path(__file__).resolve().parents[2] / 'web'
 MAX_EPOCHS = 500
-CPU_EPOCH_SECONDS = 0.0    # optional pause per epoch (tests use it to keep a training running)
+CPU_EPOCH_SECONDS = 0.0
 
 
 class Busy(Exception):
@@ -47,8 +30,6 @@ def copy_net(net):
 
 
 def snapshot(net, epoch, split):
-    """The network after `epoch` epochs, with its accuracy and its error on the training flowers.
-    loss = mean squared error between the outputs and the one-hot target, in real units."""
     train_set, test_set = split
     loss = 0
     for x, label in train_set:
@@ -85,11 +66,11 @@ class TrainingService:
         self.lock = threading.Lock()
         self.board_lock = threading.Lock()
         self.net = None
-        self.model8 = None          # the learned network in 8 bit (Mode A's model format)
+        self.model8 = None
         self.engines_ready = False  # ... and the board's matrix engines hold it
         self.engines_note = None
         self.panel_timeouts = 0
-        self.run_counter = 0        # counts trainings, from the PC or from the board's buttons
+        self.run_counter = 0
         self.state = self._fresh()
         if self.board:
             threading.Thread(target=self._watch_board_trainings, daemon=True).start()
@@ -154,8 +135,7 @@ class TrainingService:
                 for x, label in self.split[1]]
 
     def _run_board(self, seed, epochs, started=False):
-        """Train on the board and read the result back. started=True when the board's own buttons
-        already started this training (the chip is working or done), so TRAIN is not sent again."""
+        """Train on the board and read the result back. started=True when the board's own buttons"""
         begin = time.perf_counter()
         with self.board_lock:
             if not started:
@@ -180,10 +160,7 @@ class TrainingService:
                   matches=replay_ok, seconds=seconds, history=history, test_results=results, phase='done')
 
     def _watch_board_trainings(self):
-        """A training started with the board's buttons is not a request the server made, so the
-        page would never hear of it. The panel counts them (train_seq): when the count moves, take
-        over like a PC-started training: remember the seed and epochs, wait for the chip to finish,
-        read the weights back, replay the learning for the page."""
+        """A training started with the board's buttons is not a request the server made, so the"""
         last = None
         while True:
             time.sleep(0.3)
@@ -227,9 +204,7 @@ class TrainingService:
             self._set(phase='error', error=str(e))
 
     def _prepare_model8(self, net):
-        """Convert the learned weights to 8 bit and, on the board, write them to the matrix engines
-        (15 LOADW words) so the chip can run the network on all three engines. An older bitstream
-        without those commands is not fatal: the page then falls back to the animation alone."""
+        """Convert the learned weights to 8 bit and, on the board, write them to the matrix engines"""
         model, report = quant.quantise(net, self.split, self.model)
         model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
         self.model8 = model
@@ -260,7 +235,7 @@ class TrainingService:
         return state
 
     def trained_model(self):
-        """The learned weights as a Mode 1 model (8-bit), plus how well the conversion went."""
+        """The learned weights as an 8-bit model, plus how well the conversion went."""
         with self.lock:
             ready = self.state['phase'] == 'done' and self.model8 is not None
         if not ready:
@@ -268,9 +243,7 @@ class TrainingService:
         return copy.deepcopy(self.model8)
 
     def forward(self, x, engine=2):
-        """What the page's systolic animation needs. The animation runs the 8-bit version of the
-        learned weights, so h and y come from that model; the chip's own answer (16-bit weights,
-        computed on the board when there is one) comes along as chip_decision."""
+        """What the page's systolic animation needs. The animation runs the 8-bit version of the"""
         if engine not in (0, 1, 2):
             raise ValueError('engine must be 0 (sequential), 1 (parallel) or 2 (systolic)')
         chip = self.classify(x)
@@ -332,7 +305,7 @@ def make_handler(service):
             if self.path == '/panel':
                 try:
                     return self._send(200, service.panel())
-                except Exception as e:  # the board may be busy or not answer: the page just tries again
+                except Exception as e:
                     return self._send(200, {'available': True, 'error': str(e)})
             if self.path == '/trained_model':
                 try:

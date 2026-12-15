@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# Verifies the design, the network that trains itself on the chip: generated files, ReLU, bias
-# and shift, the network core (all three engines, against the Python model), the board panel, the
-# trainer core against the Python integer model (bit for bit), the board top through its UART pins,
-# and the Python code.
+# Main test script: checks the generated files, runs the six Verilog testbenches and all the Python tests.
 #
-#   bash scripts/run_training_verification.sh
+#   bash scripts/test/run_training_verification.sh
 set -euo pipefail
 
 SUITE=training
 source "$(dirname "$0")/lib_sim.sh"
 
 echo "Checking generated files against software/inference/nn_model.json"
-python3 scripts/generate_nn_artifacts.py --check
+python3 scripts/generate/generate_nn_artifacts.py --check
 
 run_test tb_relu_clamp \
     "RELU CLAMP TESTS PASSED: 615 values"
@@ -30,8 +27,9 @@ run_test tb_trainer_core \
     "ALL TRAINER CORE TESTS PASSED: 19 exact checks"
 
 run_test tb_training_uart \
-    "ALL TRAINING UART TESTS PASSED: 556 exact checks"
+    "ALL TRAINING UART TESTS PASSED: 701 exact checks"
 
+# Python tests
 echo "Running Python tests"
 python3 training/fpga_trainer_model/test_fixed_point_trainer.py 2>&1 | tee "$LOG/python_fixed_point_trainer.log"
 grep -q "^OK" "$LOG/python_fixed_point_trainer.log"

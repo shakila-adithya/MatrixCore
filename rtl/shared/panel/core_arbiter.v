@@ -1,28 +1,22 @@
 `timescale 1ns/1ps
 
-// Lets two sources share one nn_inference_core: the PC (through the UART controller) and the
-// board's own panel. Each source raises a one-clock request; the arbiter holds it until the core
-// is idle, then starts the core with that source's inputs. The PC wins when both wait.
-//
-// The `done` pulse of a run only goes to the source that asked for it, so a controller waiting
-// for its own answer can never be handed the answer to a button press.
+// Lets the PC and the board panel share one network core.
+// Each side raises a one-clock request, which waits until the core is idle. The PC goes first.
+// The done pulse goes back only to the side that asked.
 module core_arbiter (
     input  wire         clk,
     input  wire         reset,
 
-    // source A: the UART controller
     input  wire         a_req,
     input  wire [31:0]  a_inputs,
     input  wire [1:0]   a_engine,
     output wire         a_done,
 
-    // source B: the panel
     input  wire         b_req,
     input  wire [31:0]  b_inputs,
     input  wire [1:0]   b_engine,
     output wire         b_done,
 
-    // the core
     input  wire         core_busy,
     input  wire         core_done,
     output wire         core_start,
@@ -31,7 +25,7 @@ module core_arbiter (
 );
 
     reg pend_a, pend_b;
-    reg owner_b;                 // who started the run in progress
+    reg owner_b;
     reg running;
 
     wire grant_a = pend_a && !core_busy;

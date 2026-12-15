@@ -1,10 +1,8 @@
 `timescale 1ns/1ps
 
-// Tests the board's front panel: button filters (debounce, auto-repeat), the measurement
-// editing, the int8 conversion ROM against an independent formula, the requests the buttons
-// raise, the engine switch that cycles, the species LEDs and the 7-segment display.
-//
-// Scaled-down clock: 1 MHz, so 20 ms debounce = 20 000 clocks, 400 ms repeat delay = 400 000 clocks.
+// Tests the board panel: debounce and hold-to-repeat, editing the flower, the int8 ROM, Play and Train requests,
+// the engine switch, and the 7-segment display.
+// The clock is slowed to 1 MHz so the 20 ms debounce is only 20 000 clocks.
 module tb_board_panel;
     localparam CLK_HZ = 1000000;
 
@@ -15,7 +13,6 @@ module tb_board_panel;
     reg btn_c = 0, btn_u = 0, btn_d = 0, btn_l = 0, btn_r = 0;
     reg [15:0] sw = 16'd0;
 
-    // ---- Mode B panel (the full one) ----
     wire [31:0] x;
     wire [1:0]  engine;
     wire        run_req, train_req, use_engines;
@@ -51,14 +48,14 @@ module tb_board_panel;
         end
     endtask
 
-    // ---- request counters ----
+    // count the requests the panel raises
     integer runs = 0, trains = 0;
     always @(posedge clk) begin
         if (run_req) runs <= runs + 1;
         if (train_req) trains <= trains + 1;
     end
 
-    // ---- display capture: the segments last seen on every digit ----
+    // remember what each display digit last showed
     reg [6:0] shown [0:7];
     reg       shown_dp [0:7];
     integer   d;
@@ -74,14 +71,13 @@ module tb_board_panel;
         begin repeat (n) @(negedge clk); end
     endtask
 
-    // a clean press of `ms` milliseconds
     task automatic press_c(input integer ms);  begin btn_c = 1; wait_clocks(ms * 1000); btn_c = 0; wait_clocks(30000); end endtask
     task automatic press_u(input integer ms);  begin btn_u = 1; wait_clocks(ms * 1000); btn_u = 0; wait_clocks(30000); end endtask
     task automatic press_d(input integer ms);  begin btn_d = 1; wait_clocks(ms * 1000); btn_d = 0; wait_clocks(30000); end endtask
     task automatic press_l(input integer ms);  begin btn_l = 1; wait_clocks(ms * 1000); btn_l = 0; wait_clocks(30000); end endtask
     task automatic press_r(input integer ms);  begin btn_r = 1; wait_clocks(ms * 1000); btn_r = 0; wait_clocks(30000); end endtask
 
-    // ---- independent formula for the int8 input ----
+    // independent formula for the int8 input
     real mean [0:3];
     real stdv [0:3];
     function automatic integer expected_q(input integer feature, input integer tenths);
@@ -95,7 +91,7 @@ module tb_board_panel;
         end
     endfunction
 
-    // the ROM on its own, exhaustively
+    // the ROM on its own
     reg  [1:0]        rom_feature = 0;
     reg  signed [8:0] rom_tenths = 0;
     wire signed [7:0] rom_q;
@@ -106,7 +102,7 @@ module tb_board_panel;
     function automatic [7:0] x_byte(input integer i);
         x_byte = x[8*i +: 8];
     endfunction
-    function automatic integer tenths_of(input integer i);   // from the state bytes, signed
+    function automatic integer tenths_of(input integer i);
         reg signed [7:0] b;
         begin b = state_out[8*i +: 8]; tenths_of = b; end
     endfunction
@@ -136,9 +132,8 @@ module tb_board_panel;
 
         repeat (5) @(negedge clk);
         reset = 1'b0;
-        wait_clocks(2500);      // a few full display scans
+        wait_clocks(2500);
 
-        // 2. the starting flower is a typical versicolor: 5.9 2.8 4.3 1.3
         check(tenths_of(0) == 59 && tenths_of(1) == 28 && tenths_of(2) == 43 && tenths_of(3) == 13, "start flower in tenths");
         check($signed(x_byte(0)) == expected_q(0, 59) && $signed(x_byte(1)) == expected_q(1, 28) &&
               $signed(x_byte(2)) == expected_q(2, 43) && $signed(x_byte(3)) == expected_q(3, 13), "start flower as int8");
@@ -147,7 +142,7 @@ module tb_board_panel;
         check(led == 16'd0, "no LED before the first answer");
         check(state_out[47:40] == 8'd2 && engine == 2'd2, "starts on the systolic engine");
 
-        // 3. a bouncing press counts once, a short glitch not at all
+        // 3. bounce and glitches
         btn_u = 1; wait_clocks(300); btn_u = 0; wait_clocks(300); btn_u = 1; wait_clocks(200); btn_u = 0; wait_clocks(500);
         btn_u = 1; wait_clocks(100); btn_u = 0; wait_clocks(30000);
         check(tenths_of(0) == 59, "glitches shorter than the debounce time are ignored");
@@ -159,7 +154,7 @@ module tb_board_panel;
         press_d(50);
         check(tenths_of(0) == 59, "BTND subtracts 0.1");
 
-        // 4. BTNR / BTNL choose the measurement and wrap around
+        // 4. left and right pick the measurement
         press_r(50);
         check(state_out[39:32] == 8'd1 && shown[6] == 7'h1C, "BTNR: sepal width, tag 'Su'");
         press_r(50); press_r(50);
@@ -169,9 +164,9 @@ module tb_board_panel;
         press_l(50);
         check(state_out[39:32] == 8'd3, "BTNL wraps back");
 
-        // 5. holding a button repeats, and the value stops at the end of the slider range
+        // 5. holding a button repeats, and stops at the end of the range
         prev_value = tenths_of(3);
-        btn_d = 1; wait_clocks(450000);        // 400 ms delay: still only the first step, plus one repeat
+        btn_d = 1; wait_clocks(450000);
         check(tenths_of(3) == prev_value - 2, "hold: first step, then one repeat after 400 ms");
         wait_clocks(2500000);
         btn_d = 0; wait_clocks(40000);
@@ -181,9 +176,9 @@ module tb_board_panel;
         btn_u = 0; wait_clocks(40000);
         check(tenths_of(3) == 28, "holding BTNU stops at the upper end (2.8 cm)");
 
-        // 6. BTNC: Play is ignored until the chip has trained, SW15 makes it train
         sw = 16'd0;
         press_c(50);
+        // 6. Play is ignored until trained, SW15 makes the centre button train
         check(runs == 0 && trains == 0, "Play does nothing before the first training");
         sw[15] = 1;
         press_c(50);
@@ -202,8 +197,8 @@ module tb_board_panel;
         btn_c = 1; wait_clocks(2000000); btn_c = 0; wait_clocks(30000);
         check(runs == 2, "holding BTNC does not repeat");
 
-        // 7. the engine switch: every flip is the next engine, a glitch is nothing
-        wait_clocks(60000);                       // the power-up settling time is over
+        wait_clocks(60000);
+        // 7. the engine switch
         sw[0] = 1; wait_clocks(100); sw[0] = 0; wait_clocks(30000);
         check(engine == 2'd2, "a glitch on SW0 changes nothing");
         sw[0] = 1; wait_clocks(40000);
@@ -224,9 +219,9 @@ module tb_board_panel;
         sw[0] = 1; wait_clocks(40000);
         sw[0] = 0; wait_clocks(40000);
         check(engine == 2'd2, "two more flips: systolic");
-        wait_clocks(1600000);                     // the engine name times out (1.5 s)
+        wait_clocks(1600000);
 
-        // 8. an answer: the species number on the display
+        // 8. an answer shows the species number
         prev_value = state_out[55:48];
         result_decision = 2'd1; result_has_cycles = 1; result_cycles = 16'd30; result_engine = 2'd2;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
@@ -242,7 +237,7 @@ module tb_board_panel;
         @(negedge clk); result_valid = 1; @(negedge clk); result_valid = 0; wait_clocks(2200);
         check(shown[0] == 7'h3F, "display shows species 0");
 
-        // 9. a new training forgets the answer and Play waits for it to finish
+        // 9. a new training forgets the answer
         train_busy = 1; wait_clocks(2200);
         check(led == 16'd0 && shown[0] == 7'h40, "starting a training clears the answer");
         sw[15] = 0;
@@ -253,7 +248,7 @@ module tb_board_panel;
         press_c(50);
         check(runs == 3, "Play works again");
 
-        // 10. the matrix engines are used as soon as the PC has loaded them
+        // 10. the matrix engines are used once the PC has loaded them
         check(!use_engines, "no matrix engines before the PC loaded them");
         engines_loaded = 1; wait_clocks(5);
         check(use_engines, "matrix engines once loaded");

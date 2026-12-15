@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// relu_clamp: negative -> 0, 0..127 unchanged, above 127 -> 127.
+// Tests relu_clamp: negative gives 0, 0..127 stays, above 127 gives 127.
 module tb_relu_clamp;
 
     reg  signed [31:0] value;
@@ -36,7 +36,6 @@ module tb_relu_clamp;
         check(32'sd70000, 127);
         check(32'sd2147483647, 127);
 
-        // every value around the interesting range
         for (i = -300; i <= 300; i = i + 1)
             check(i, (i < 0) ? 8'd0 : (i > 127) ? 8'd127 : i[7:0]);
 

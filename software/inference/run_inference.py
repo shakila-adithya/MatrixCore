@@ -1,10 +1,4 @@
-"""NeuralCore: the integer reference model of the iris network.
-
-The model file (nn_model.json) holds the weights, biases, shift and input scaling. This module
-is the single reference for the hardware: the Verilog testbenches check against vectors
-produced by it, the on-chip trainer's integer model builds on it, and the web server uses it.
-Run the unit tests with:  python test_run_inference.py
-"""
+"""The iris network's integer reference model. nn_model.json holds the weights; this module runs them the way the hardware does."""
 import json
 import math
 import struct
@@ -13,9 +7,6 @@ from pathlib import Path
 MODEL_FILE = Path(__file__).with_name('nn_model.json')
 PANEL_PAYLOAD = 16
 ENGINES = ['sequential', 'parallel', 'systolic']
-# Clock cycles the hardware counts for one flower, per engine: (whole run, layer 1, layer 2).
-# One 4x4 product takes 96 / 6 / 12 clocks; the counters add 2 per layer (start and done) and
-# 2 more clocks of glue in the total. tb_nn_inference_core checks the Verilog against these.
 ENGINE_CYCLES = {0: (198, 98, 98), 1: (18, 8, 8), 2: (30, 14, 14)}
 INPUT_COUNT = 4
 HIDDEN_COUNT = 4
@@ -37,11 +28,7 @@ def validate(x):
 
 
 def quantize_features(raw, model=None):
-    """Turn measurements (cm) into the int8 inputs of the network.
-
-    z = (value - mean) / std, then scaled and rounded half up. The same arithmetic runs in
-    web/app.js, so both give identical integers.
-    """
+    """Turn measurements (cm) into the int8 inputs of the network."""
     m = model or load_model()
     out = []
     for value, feature in zip(raw, m['features']):
@@ -79,9 +66,7 @@ def classify(raw, model=None):
 
 
 def decode_panel_payload(payload):
-    """The board panel's state: the flower the buttons set (tenths of a cm), the selected
-    measurement, the engine, how many answers it has given, the last answer, and the last
-    training started on the board (seed, epochs, how many times it was started)."""
+    """The board panel's state: the flower the buttons set (tenths of a cm), the selected"""
     if len(payload) != PANEL_PAYLOAD:
         raise ValueError('Invalid panel payload length')
     *tenths, selected, engine, run_seq, flags, cycles, engine_used, seed, epochs, train_seq =         struct.unpack('<4bBBBBHBHHB', payload)

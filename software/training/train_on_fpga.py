@@ -1,36 +1,7 @@
-"""Mode B host: have the FPGA train the iris network from scratch, then test it.
+"""Host script: tells the FPGA to train the iris network, reads the weights back and checks them against the Python model.
 
-    python software/training/train_on_fpga.py                 # the Python model of the chip only
-    python software/training/train_on_fpga.py --port COM5     # the real board
-
-With --port the steps are:
-  1. TRAIN   the chip draws random weights and learns from the 120 training flowers
-  2. STATUS  polled to show progress; at the end the chip reports how many flowers it got
-             right (training flowers and the 30 test flowers it never trained on)
-  3. DUMP    the learned weights are read back and compared with the Python model
-  4. CLASSIFY  a flower that is not in the data set (--new-sample) or one you type in
-
-Everything is checked against training/fpga_trainer_model/fixed_point_trainer.py, which does
-exactly the same integer arithmetic as the chip.
-
-Request  (9 bytes):   A5 7C | cmd | p0 p1 p2 p3 | xor           xor = cmd ^ p0 ^ p1 ^ p2 ^ p3
-Response (N+4 bytes): 7C A5 | cmd | payload (N bytes) | xor     xor = cmd ^ all payload bytes
-   cmd 01 TRAIN    p = seed (2 bytes), epochs (2 bytes)      -> 1 byte, 00 = started
-   cmd 02 STATUS                                             -> flags, epoch (2), train hits, test hits
-   cmd 03 CLASSIFY p = four int8 measurements                -> 3 x int32 sums, species
-   cmd 04 DUMP                                               -> W1 b1 W2 b2 (84 bytes)
-   cmd 05 PANEL                                              -> what the board's buttons did (11 bytes,
-                     decoded by run_inference.decode_panel_payload)
-   cmd 10..1E LOADW  p = one 32-bit word of the 8-bit network (word = cmd - 10)  -> 1 byte, 00
-   cmd 20..22 INFER  p = four int8 measurements; cmd - 20 = engine (0 sequential, 1 parallel,
-                     2 systolic)  -> hidden (4 x int32), scores (3 x int32), species, engine,
-                     cycles: whole run, layer 1, layer 2 (3 x u16)   [36 bytes]
-   cmd FF NACK     -> the refused cmd and a reason (01 busy, 02 not trained yet, 03 the 8-bit
-                      network is not loaded)
-After training, the 8-bit version of the learned network (training/fpga_trainer_model/
-quantise_for_inference.py) is written to the chip with 15 LOADW requests. INFER then runs it on
-the matrix engines, exactly as Mode A does, without loading another bitstream.
-"""
+    python software/training/train_on_fpga.py              # Python model only
+    python software/training/train_on_fpga.py --port COM5  # the real board"""
 import argparse
 import struct
 import sys

@@ -1,9 +1,10 @@
 `timescale 1ns/1ps
 
+// Tests the UART receiver: many valid frames, framing errors, false starts and resets.
 module uart_rx_checker #(parameter integer BAUD=115200)(output reg finished=0);
     localparam integer CLK_HZ=100000000;
     localparam integer CPB=(CLK_HZ+BAUD/2)/BAUD;
-    localparam integer DELTA=CPB/50; // approximately 2% bit-period variation
+    localparam integer DELTA=CPB/50;
     reg clk=0;
     always #5 clk=~clk;
     reg reset=1, rx=1;
@@ -16,7 +17,7 @@ module uart_rx_checker #(parameter integer BAUD=115200)(output reg finished=0);
     integer received=0, errors=0;
     reg [7:0] last_data=0, previous_data=0;
     reg previous_valid=0, previous_error=0;
-    // Sample settled outputs independently of the serial stimulus.
+
     always @(negedge clk) begin
         if (reset) begin
             if (valid !== 0 || frame_error !== 0 || data !== 8'h00)
@@ -37,7 +38,6 @@ module uart_rx_checker #(parameter integer BAUD=115200)(output reg finished=0);
         end
     end
 
-    // Drive 1 ns after falling edge; receiver samples at rising edges.
     task automatic hold_bit(input bit value, input integer cycles);
         begin
             rx=value;
@@ -94,18 +94,16 @@ module uart_rx_checker #(parameter integer BAUD=115200)(output reg finished=0);
         repeat(3) @(negedge clk); #1;
         reset=0;
         quiet(2*CPB);
-        // All byte values, with no extra idle gap beyond the stop bit.
+
         for(i=0;i<256;i=i+1) good_frame(i[7:0],CPB);
         quiet(2*CPB);
         $display("PASS RX BAUD=%0d CPB=%0d all 256 consecutive byte frames",BAUD,CPB);
 
-        // Approximate +/-2% sender bit period (not an exhaustive tolerance sweep).
         good_frame(8'h55,CPB-DELTA); good_frame(8'hA6,CPB-DELTA);
         good_frame(8'hAA,CPB+DELTA); good_frame(8'h59,CPB+DELTA);
         quiet(2*CPB);
         $display("PASS RX BAUD=%0d four baud-mismatch frames",BAUD);
 
-        // Short start glitch must be rejected before mid-start sampling.
         r=received; e=errors;
         hold_bit(0,CPB/4); quiet(12*CPB);
         if(received != r || errors != e)
@@ -113,12 +111,10 @@ module uart_rx_checker #(parameter integer BAUD=115200)(output reg finished=0);
         good_frame(8'h96,CPB);
         $display("PASS RX BAUD=%0d false start rejection and recovery",BAUD);
 
-        // A full low stop bit must produce a frame_error pulse, never valid.
         bad_frame(8'h00); good_frame(8'hA5,CPB);
         bad_frame(8'hFF); good_frame(8'h3C,CPB);
         $display("PASS RX BAUD=%0d two framing errors and two recovery frames",BAUD);
 
-        // Abort an incomplete frame by synchronous reset; no phantom byte.
         r=received; e=errors;
         hold_bit(0,CPB); hold_bit(1,CPB); hold_bit(0,CPB);
         reset=1; hold_bit(1,3); reset=0;

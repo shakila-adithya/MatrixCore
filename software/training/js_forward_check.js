@@ -1,5 +1,4 @@
-// Reads {cases: [{net, x, expected: {h, acc2, decision}}]} on stdin and checks web/trainer_math.js
-// against the numbers the Python model computed. Used by test_training_server.py.
+// Runs the page's forward pass in Node, so the Python tests can compare it with the Python model.
 const path = require("path");
 const math = require(path.join(__dirname, "..", "..", "web", "trainer_math.js"));
 let input = "";

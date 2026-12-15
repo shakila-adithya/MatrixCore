@@ -1,11 +1,7 @@
 `timescale 1ns/1ps
 
-// 16-bit linear feedback shift register: a cheap source of pseudo-random numbers.
-// Taps 16, 14, 13, 11, so it runs through all 65535 non-zero values before repeating.
-// The trainer uses it to give the network random starting weights.
-//
-//   load  copies `seed` into the register (a seed of 0 would lock up, so it becomes ACE1).
-//   step  moves the register one position.
+// 16-bit pseudo-random number generator. The trainer uses it for the random starting weights.
+// load copies in a seed (0 becomes ACE1), step moves it on by one.
 module lfsr16 (
     input  wire        clk,
     input  wire        reset,

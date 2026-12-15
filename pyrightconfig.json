@@ -1,0 +1,7 @@
+{
+  "extraPaths": [
+    "software/inference",
+    "training/fpga_trainer_model",
+    "software/training"
+  ]
+}

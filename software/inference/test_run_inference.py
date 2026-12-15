@@ -1,4 +1,4 @@
-"""Tests for run_inference. Run: python software/inference/test_run_inference.py"""
+"""Tests for run_inference.py. Run: python test_run_inference.py"""
 import csv
 import struct
 import unittest

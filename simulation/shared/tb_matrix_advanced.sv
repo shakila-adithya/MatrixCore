@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
-// MatrixCore v0.1: independent controller stress tests. No RTL changes.
+
+// Harder matrix engine tests: random inputs, back-to-back jobs and resets in the middle of a job.
 module advanced_engine_check #(parameter N=4, KIND=0)(output reg finished=0);
     localparam LAT = (KIND==0) ? N*N*(N+2) : (KIND==1) ? N+2 : 3*N;
     reg clk=0; always #5 clk=~clk;
@@ -38,7 +39,7 @@ module advanced_engine_check #(parameter N=4, KIND=0)(output reg finished=0);
         reg signed [7:0] x,y;
         integer r,col,k,sum,cycle;
         begin
-            // Start on the first available edge, including immediately after done.
+
             @(negedge clk);
             make_inputs(pattern);
             old_c=c; expected=0;
@@ -56,7 +57,7 @@ module advanced_engine_check #(parameter N=4, KIND=0)(output reg finished=0);
                 $fatal(1,"Start/hold failed N=%0d kind=%0d",N,KIND);
             for(cycle=1;cycle<=LAT;cycle=cycle+1) begin
                 @(negedge clk);
-                // Change external inputs after capture; pulse start while busy.
+
                 a='1; b='0;
                 start=inject_busy_start && (cycle==2);
                 @(posedge clk); #1;
@@ -84,7 +85,7 @@ module advanced_engine_check #(parameter N=4, KIND=0)(output reg finished=0);
                 @(posedge clk); #1;
                 if(busy!==1'b1 || done!==1'b0) $fatal(1,"Early completion before abort");
             end
-            // Reset at the designated edge, including the would-be done edge.
+
             @(negedge clk); start=0; reset=1;
             @(posedge clk); #1;
             if(busy!==1'b0 || done!==1'b0 || c!=='0)

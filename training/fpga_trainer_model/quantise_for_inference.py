@@ -1,19 +1,4 @@
-"""Convert the weights the FPGA learned (16-bit) into Mode 1's 8-bit model.
-
-Mode 1 runs   hidden = ReLU((W1 x + b1) >> shift),   scores = W2 hidden + b2   with int8 weights.
-The trainer learns int16 weights with 8 fraction bits, so the weights must be scaled down. The
-scaling is the same idea as training/pc_trainer/train.py:
-
-    W1q = round(W1 * s1)        s1 = 127 / max|W1|           b1q = round(b1 * s1)
-    shift = the smallest shift that keeps every hidden value within 0..127 on the training flowers
-    W2q = round(W2 * s2)        s2 = 127 / max|W2|           b2q = round(b2 * s2 * c)
-    with c = 256 * s1 / 2**shift  (how much the hidden values were scaled)
-
-A positive scale does not change which score is the biggest, so the species stays the same
-except where rounding to 8 bits tips a close call. quantise() measures that.
-
-Pure Python standard library. Used by software/training/training_server.py.
-"""
+"""Converts the 16-bit weights the chip learned into the 8-bit network the matrix engines run."""
 import copy
 import math
 import sys
@@ -34,8 +19,7 @@ def _clamp8(v):
 
 
 def quantise(net, split=None, model=None):
-    """Return (model, report). model has the same layout as software/inference/nn_model.json,
-    so Mode 1's code (run_inference.reference, the web page) can run it directly."""
+    """Return (model, report). model has the same layout as software/inference/nn_model.json,"""
     base = model or nc.load_model()
     train_set, test_set = split or fp.load_split(base)
 

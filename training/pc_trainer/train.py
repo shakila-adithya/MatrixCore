@@ -1,13 +1,5 @@
-"""Train a small neural network on the iris data, quantise it to int8, and export it.
-
-    python training/pc_trainer/train.py
-
-Pure Python standard library. Writes software/inference/nn_model.json, the model that the Verilog
-weights, the web page and the test vectors are all generated from
-(run scripts/generate_nn_artifacts.py afterwards).
-
-Network: 4 measurements -> 4 hidden neurons (ReLU) -> 3 species.
-"""
+"""Trains the iris network on the PC (plain Python), converts it to int8 and writes software/inference/nn_model.json.
+Run scripts/generate/generate_nn_artifacts.py afterwards."""
 import csv
 import json
 import math

@@ -1,4 +1,4 @@
-"""MatrixCore 4x4 signed INT8 host, independent software reference and UART client."""
+"""Old standalone tool: 4x4 int8 matrix multiply on the CPU, with an optional UART client."""
 import argparse
 import json
 import struct
@@ -39,7 +39,7 @@ def decode(packet):
     return [list(vals[i:i+N]) for i in range(0,N*N,N)]
 
 def transact(port,a,b,baud=115200):
-    import serial  # pyserial is required only for physical FPGA communication
+    import serial
     with serial.Serial(port,baudrate=baud,timeout=0.1,write_timeout=2) as conn:
         conn.reset_input_buffer()
         start=time.perf_counter()

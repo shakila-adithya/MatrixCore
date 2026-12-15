@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// The grid of processing elements. A goes in from the left, B from the top, and each cell passes both along.
 module systolic_array #(parameter N=4)(input wire clk,reset,clear,
     input wire [8*N-1:0] a_edge,b_edge,
     input wire [N-1:0] a_valid,b_valid,

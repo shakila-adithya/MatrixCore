@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// One cell of the systolic grid: multiplies and accumulates what arrives, then passes a and b on to the next cells.
 module processing_element(input wire clk, reset, clear,
     input wire signed [7:0] a_in,b_in,
     input wire a_valid_in,b_valid_in,

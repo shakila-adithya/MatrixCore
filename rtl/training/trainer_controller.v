@@ -1,52 +1,34 @@
 `timescale 1ns/1ps
 
-// Speaks the Mode B UART protocol and drives trainer_core.
+// Speaks the UART protocol with the PC and drives the trainer and the network core.
 //
-// Request  (9 bytes):  A5 7C | cmd | p0 p1 p2 p3 | xor        xor = cmd ^ p0 ^ p1 ^ p2 ^ p3
-// Response (N+4 bytes): 7C A5 | cmd | payload (N bytes) | xor   xor = cmd ^ all payload bytes
+// Request:  A5 7C | cmd | 4 argument bytes | xor        (9 bytes)
+// Response: 7C A5 | cmd | payload | xor
 //
-//   cmd 01 TRAIN     p0,p1 = random seed, p2,p3 = epochs (little-endian). Starts training from
-//                    scratch, then scoring. Answer payload (1 byte): 00 = started.
-//   cmd 02 STATUS    answer payload (5 bytes): flags, epoch (2 bytes), train hits, test hits.
-//                    flags bit0 = working (training or scoring), bit1 = a training has finished.
-//                    Allowed at any time, so a PC can watch the progress.
-//   cmd 03 CLASSIFY  p0..p3 = four int8 measurements (as in Mode A). Runs the trained network.
-//                    Answer payload (13 bytes): 3 sums (int32 little-endian), species (0, 1, 2).
-//   cmd 04 DUMP      answer payload (84 bytes): the network, little-endian:
-//                    W1 (16 x int16), b1 (4 x int32), W2 (12 x int16), b2 (3 x int32).
-//   cmd FF NACK      sent instead of an answer when a command cannot run. Payload (2 bytes):
-//                    the cmd that was refused, then the reason: 01 = busy, 02 = not trained yet.
+//   01 TRAIN     seed (2 bytes), epochs (2 bytes): start training
+//   02 STATUS    working flag, epoch, train hits, test hits
+//   03 CLASSIFY  4 int8 measurements: answer from the trained chip
+//   04 DUMP      the learned weights (84 bytes)
+//   05 PANEL     what the board's buttons did
+//   10..1E LOADW  one 32-bit word of the 8-bit network for the matrix engines
+//   20..22 INFER  4 int8 measurements: run on engine 0, 1 or 2, answer with cycle counts
+//   FF NACK      the command was refused (busy, not trained, not loaded)
 //
-//   cmd 10..1E LOADW  p0..p3 = one 32-bit word of the 8-bit network (little-endian) for the matrix
-//                    engines; the word number is cmd - 10 (see nn_inference_core for the order).
-//                    Answer payload (1 byte): 00. Refused while training. TRAIN forgets all words.
-//   cmd 20,21,22 INFER  p0..p3 = four int8 measurements. Runs the 8-bit network on the matrix
-//                    engine 0 sequential, 1 parallel, 2 systolic (cmd - 20), like Mode A's
-//                    request with engine choice. Answer payload (36 bytes): 4 hidden values
-//                    (int32), 3 scores (int32), species, engine, then the cycle counts (u16
-//                    each): whole run, layer 1, layer 2. Refused until all 15 words are loaded.
-//   cmd 05 PANEL     answer payload (16 bytes): what the board's buttons did, see board_panel.v.
-//   cmd FF NACK      ... reason 03 = the 8-bit network is not loaded yet.
-//
-// Bad input is dropped and flagged on the error LED, like in Mode A: a wrong checksum, an
-// unknown command, a UART framing error, or a pause longer than CLK_HZ/10 clocks inside a request.
+// A wrong checksum, unknown command, framing error or a long pause lights the error flag.
 module trainer_controller #(
     parameter CLK_HZ = 100000000
 ) (
     input  wire         clk,
     input  wire         reset,
 
-    // UART receiver
     input  wire [7:0]   rx_data,
     input  wire         rx_valid,
     input  wire         rx_error,
 
-    // UART transmitter
     input  wire         tx_busy,
     output reg          tx_start,
     output reg  [7:0]   tx_data,
 
-    // trainer_core
     output reg          core_start_train,
     output wire [15:0]  core_seed,
     output wire [15:0]  core_epochs,
@@ -60,12 +42,11 @@ module trainer_controller #(
     input  wire         core_classify_done,
     input  wire [95:0]  core_class_scores,
     input  wire [1:0]   core_class_decision,
-    input  wire [671:0] core_network,       // {b2, w2, b1, w1}
-    input  wire         core_train_started, // a training began (from the PC or the panel)
-    input  wire [127:0] panel_state,        // board_panel state_out
-    output wire         nn_loaded,          // all 15 words of the 8-bit network are in
+    input  wire [671:0] core_network,
+    input  wire         core_train_started,
+    input  wire [127:0] panel_state,
+    output wire         nn_loaded,
 
-    // 8-bit network on the matrix engines (nn_inference_core)
     output reg          nn_wr_en,
     output reg  [3:0]   nn_wr_index,
     output wire [31:0]  nn_wr_data,
@@ -81,10 +62,10 @@ module trainer_controller #(
     input  wire [15:0]  nn_cycles_l1,
     input  wire [15:0]  nn_cycles_l2,
 
-    // Status: {error, success, busy}
     output wire [2:0]   status
 );
 
+    // packet headers and command codes
     localparam [7:0] REQUEST_HEADER_0  = 8'hA5;
     localparam [7:0] REQUEST_HEADER_1  = 8'h7C;
     localparam [7:0] RESPONSE_HEADER_0 = 8'h7C;
@@ -100,15 +81,16 @@ module trainer_controller #(
     localparam [7:0] REASON_BUSY        = 8'h01;
     localparam [7:0] REASON_NOT_TRAINED = 8'h02;
     localparam [7:0] REASON_NOT_LOADED  = 8'h03;
-    localparam [7:0] CMD_LOAD_FIRST = 8'h10;   // 10 .. 1E
+    localparam [7:0] CMD_LOAD_FIRST = 8'h10;
     localparam [7:0] CMD_LOAD_LAST  = 8'h1E;
-    localparam [7:0] CMD_INFER_0    = 8'h20;   // 20 .. 22
+    localparam [7:0] CMD_INFER_0    = 8'h20;
     localparam [7:0] CMD_INFER_2    = 8'h22;
     localparam [14:0] ALL_WORDS = 15'h7FFF;
 
-    localparam REQUEST_BODY_BYTES = 5;   // cmd + 4 payload bytes
+    localparam REQUEST_BODY_BYTES = 5;
     localparam TIMEOUT_CYCLES = CLK_HZ / 10;
 
+    // states: receive the request, run it, send the answer
     localparam [3:0] WAIT_HEADER_0 = 4'd0;
     localparam [3:0] WAIT_HEADER_1 = 4'd1;
     localparam [3:0] LOAD_BODY     = 4'd2;
@@ -124,17 +106,17 @@ module trainer_controller #(
     reg [2:0]   load_index;
     reg [6:0]   send_index;
     reg [6:0]   payload_length;
-    reg [7:0]   command;           // the request
-    reg [31:0]  arguments;         // p0..p3
+    reg [7:0]   command;
+    reg [31:0]  arguments;
     reg [7:0]   request_xor;
     reg [7:0]   response_command;
     reg [7:0]   response_xor;
     reg [31:0]  idle_count;
-    reg [14:0]  loaded_words;      // which words of the 8-bit network have been written since the last TRAIN
-    reg         trained;           // a training has finished since the last TRAIN
+    reg [14:0]  loaded_words;
+    reg         trained;
     reg         success;
     reg         error;
-    reg [671:0] payload;           // up to 84 bytes, captured before sending
+    reg [671:0] payload;
 
     assign core_seed       = arguments[15:0];
     assign core_epochs     = arguments[31:16];
@@ -144,7 +126,7 @@ module trainer_controller #(
     assign nn_inputs       = arguments;
     assign status = {error, success, (core_busy || (state != WAIT_HEADER_0 && state != WAIT_HEADER_1))};
 
-    wire [6:0] last_index   = payload_length + 7'd3;                  // the checksum byte
+    wire [6:0] last_index   = payload_length + 7'd3;
     wire [7:0] payload_byte = payload[8*(send_index - 7'd3) +: 8];
 
     always @(posedge clk) begin
@@ -164,12 +146,14 @@ module trainer_controller #(
             core_start_classify <= 1'b0;
             nn_wr_en <= 1'b0;
             nn_start <= 1'b0;
+            // a new training forgets the old weights
             if (core_train_finished) trained <= 1'b1;
-            if (core_train_started) begin   // a new training makes the old network and its 8-bit copy stale
+            if (core_train_started) begin
                 trained <= 1'b0;
                 loaded_words <= 15'd0;
             end
 
+            // give up on a request that stalls
             if (state == LOAD_BODY || state == CHECK_SUM) begin
                 if (rx_valid) idle_count <= 32'd0;
                 else          idle_count <= idle_count + 1'b1;
@@ -185,6 +169,7 @@ module trainer_controller #(
                 error <= 1'b1;
             end else begin
                 case (state)
+                    // receive: two header bytes, command and arguments, then the checksum
                     WAIT_HEADER_0: begin
                         if (rx_valid && rx_data == REQUEST_HEADER_0)
                             state <= WAIT_HEADER_1;
@@ -233,7 +218,7 @@ module trainer_controller #(
                         end
                     end
 
-                    // decide what to do with a good request
+                    // run the command and prepare the answer
                     EXECUTE: begin
                         send_index <= 7'd0;
                         response_xor <= 8'd0;
@@ -259,7 +244,7 @@ module trainer_controller #(
                                     core_start_train <= 1'b1;
                                     trained <= 1'b0;
                                     loaded_words <= 15'd0;
-                                    payload <= 672'd0;     // 00 = started
+                                    payload <= 672'd0;
                                     payload_length <= 7'd1;
                                 end
                                 state <= SEND_BYTE;
@@ -287,16 +272,16 @@ module trainer_controller #(
                                     state <= WAIT_INFER;
                                 end
                             end
-                            default: begin   // CMD_DUMP or LOADW
+                            default: begin
                                 if (core_busy) begin
                                     response_command <= CMD_NACK;
                                     payload <= {656'd0, REASON_BUSY, command};
                                     payload_length <= 7'd2;
-                                end else if (command >= CMD_LOAD_FIRST) begin   // LOADW
+                                end else if (command >= CMD_LOAD_FIRST) begin
                                     nn_wr_en <= 1'b1;
                                     nn_wr_index <= command[3:0];
                                     loaded_words[command[3:0]] <= 1'b1;
-                                    payload <= 672'd0;     // 00 = stored
+                                    payload <= 672'd0;
                                     payload_length <= 7'd1;
                                 end else begin
                                     payload <= core_network;
@@ -324,6 +309,7 @@ module trainer_controller #(
                         end
                     end
 
+                    // send the answer one byte at a time
                     SEND_BYTE: begin
                         if (!tx_busy) begin
                             if (send_index == 7'd0) begin

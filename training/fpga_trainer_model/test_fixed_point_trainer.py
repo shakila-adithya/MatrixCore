@@ -1,5 +1,4 @@
-"""Tests for the integer model of the on-chip trainer.
-Run: python training/fpga_trainer_model/test_fixed_point_trainer.py"""
+"""Tests for fixed_point_trainer.py."""
 import sys
 import unittest
 from pathlib import Path

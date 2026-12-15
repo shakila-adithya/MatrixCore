@@ -1,7 +1,10 @@
 `timescale 1ns/1ps
+
+// Sequential matrix multiplier: one MAC unit computes the outputs one at a time (about 96 clocks for 4x4).
 module sequential_matrix_multiplier #(parameter N=4)(input wire clk,reset,start,
     input wire [8*N*N-1:0] matrix_a,matrix_b,
     output reg [32*N*N-1:0] matrix_c,output wire busy,output reg done);
+    // states: wait, clear the MAC, multiply-add along k, store the result
     localparam IDLE=0,CLEAR=1,COMPUTE=2,STORE=3;
     localparam IW=(N<=1?1:$clog2(N));
     reg [1:0] state;

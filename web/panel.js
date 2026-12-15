@@ -1,15 +1,9 @@
-// Follows the board's own buttons (rtl/shared/panel/board_panel.v is the hardware side).
-// The server reads the panel state from the board (GET /panel); this turns every change into an
-// event on `window`, so every page reacts the same way:
-//
-//   board-flower  the measurements changed      detail: { raw: [cm x4], tenths: [x4] }
-//                 (also once on the first answer, so a page that opens adopts the board's flower)
-//   board-engine  the engine changed            detail: { engine: 0 | 1 | 2 }
-//   board-play    Play was pressed on the board detail: { raw, engine, decision, cycles }
-//   board-train   a training was started there  detail: { seed, epochs }
-//
-// Without a board /panel says `available: false` and the polling stops. A board that is busy or
-// does not answer for a moment is simply asked again.
+// Follows the board's own buttons: it polls /panel and turns every change into an event on window.
+//   board-flower  the measurements changed
+//   board-engine  the engine switch changed
+//   board-play    Play was pressed on the board
+//   board-train   a training was started on the board
+// With no board, /panel says available: false and the polling stops.
 (function (root) {
   function PanelFollower(options = {}) {
     const fetchFn = options.fetch || (typeof fetch === "function" ? fetch.bind(root) : null);

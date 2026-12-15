@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Full regression: matrix engines, UART blocks, neural network, Python samples.
+# Runs everything: the matrix engine and UART testbenches, the small Python matrix check,
+# and then run_training_verification.sh.
 #
-#   bash scripts/run_iverilog_regression.sh
+#   bash scripts/test/run_iverilog_regression.sh
 set -euo pipefail
 
 SUITE=regression
@@ -9,7 +10,6 @@ source "$(dirname "$0")/lib_sim.sh"
 
 echo "MatrixCore Automated Regression"
 
-# Matrix engines and arithmetic
 run_test tb_mac_pe \
     "MAC AND PE TESTS PASSED"
 
@@ -19,14 +19,12 @@ run_test tb_matrix_engines \
 run_test tb_matrix_advanced \
     "ALL ADVANCED MATRIX TESTS PASSED: 63 completed jobs, 27 reset aborts"
 
-# UART blocks
 run_test tb_uart_tx_advanced \
     "ALL UART TX ADVANCED TESTS PASSED: 512 byte frames, 2 reset recovery frames"
 
 run_test tb_uart_rx_advanced \
     "ALL UART RX ADVANCED TESTS PASSED: 528 valid frames, 4 framing errors, 2 false starts, 2 reset aborts"
 
-# Matrix-only Python host (kept as a standalone tool)
 echo "Running Python matrix reference test"
 python3 software/matrix_only/matrixcore_host.py \
     --input software/matrix_only/example.json --relu \
@@ -42,8 +40,7 @@ grep -Fxq \
 
 echo "PASS: Python reference and ReLU"
 
-# The network, the board panel and the chip that trains itself
-bash scripts/run_training_verification.sh
+bash scripts/test/run_training_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"

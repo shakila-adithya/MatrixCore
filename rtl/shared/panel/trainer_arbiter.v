@@ -1,24 +1,20 @@
 `timescale 1ns/1ps
 
-// Lets the PC (UART controller) and the board's panel share trainer_core. Each source raises
-// one-clock requests (train, classify); the arbiter holds them until the core is idle and starts
-// the core with that source's arguments. Order when several wait: PC train, PC classify,
-// panel train, panel classify.
-//
-// classify_done only goes to the source that asked, and train_started tells the controller
-// about a training that began (from either side) so it can forget what the old network was.
+// Lets the PC and the board panel share the trainer. Same idea as core_arbiter, for train and classify.
+// Order when several wait: PC train, PC classify, panel train, panel classify.
+// train_started tells the controller a training began, from either side.
 module trainer_arbiter (
     input  wire         clk,
     input  wire         reset,
 
-    input  wire         a_train,           // PC
+    input  wire         a_train,
     input  wire [15:0]  a_seed,
     input  wire [15:0]  a_epochs,
     input  wire         a_classify,
     input  wire [31:0]  a_x,
     output wire         a_classify_done,
 
-    input  wire         b_train,           // panel
+    input  wire         b_train,
     input  wire [15:0]  b_seed,
     input  wire [15:0]  b_epochs,
     input  wire         b_classify,
@@ -48,7 +44,7 @@ module trainer_arbiter (
     assign core_seed           = g_at ? a_seed : b_seed;
     assign core_epochs         = g_at ? a_epochs : b_epochs;
     assign core_start_classify = g_ac || g_bc;
-    // trainer_core reads classify_x one clock after the start pulse, so it is held until the run ends
+
     reg [31:0] x_hold;
     assign core_x              = g_ac ? a_x : g_bc ? b_x : x_hold;
     assign train_started       = core_start_train;

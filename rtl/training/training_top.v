@@ -1,41 +1,32 @@
 `timescale 1ns/1ps
 
-// Board top level, Mode B: the FPGA learns the iris network by itself.
+// Board top level: the FPGA trains the iris network by itself.
 //
-//   PC --UART--> uart_rx --> trainer_controller --> trainer_core
-//   PC <--UART-- uart_tx <--/                        (random start, training, scoring)
+//   PC <-UART-> uart_rx / uart_tx <-> trainer_controller <-> trainer_core (learns)
+//                                                        <-> nn_inference_core (matrix engines)
 //
-// The 150 iris flowers are built into the design (train_data_rom). The PC tells the chip to
-// train (TRAIN, with a random seed and a number of epochs), watches the progress (STATUS),
-// reads the learned weights back (DUMP) and asks it about a flower (CLASSIFY). It can also load
-// the 8-bit version of the learned network (LOADW) and run it on the matrix engines (INFER).
-// See trainer_controller.v for the packet format.
-//
-// The board is a front panel too (see board_panel.v): BTNL/BTNR pick a measurement, BTNU/BTND
-// change it, BTNC classifies (SW15 up: trains), every flip of SW0 picks the next matrix engine.
-// After training, Play runs on the matrix engines once the PC has loaded the 8-bit weights.
-// The PC and the buttons share the chip through trainer_arbiter and core_arbiter.
-// LED[2:0] show the species (0, 1, 2); the 7-segment display shows the flower and the answer.
-// Same pins as inference_top, so the same constraints file is used.
+// The PC can train, check progress, read the weights back, load the 8-bit network and classify.
+// The board's buttons and display (board_panel) work at the same time; the arbiters share the chip.
+// Pins and clock are in constraints/nexys_a7_100t.xdc.
 module training_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200
 ) (
     input  wire       CLK100MHZ,
-    input  wire       CPU_RESETN,   // active low
-    input  wire       UART_TXD_IN,  // from the PC (FPGA receive pin)
-    output wire       UART_RXD_OUT, // to the PC (FPGA transmit pin)
+    input  wire       CPU_RESETN,
+    input  wire       UART_TXD_IN,
+    output wire       UART_RXD_OUT,
     input  wire       BTNC, BTNU, BTND, BTNL, BTNR,
     input  wire [15:0] SW,
     output wire [15:0] LED,
-    output wire [6:0] SEG,          // 7-segment display, active low: {g,f,e,d,c,b,a}
+    output wire [6:0] SEG,
     output wire       DP,
     output wire [7:0] AN
 );
 
     wire clk = CLK100MHZ;
 
-    // Reset: asserted immediately, released in step with the clock.
+    // reset: asserts at once, releases in step with the clock
     (* ASYNC_REG = "TRUE" *) reg [1:0] reset_pipe = 2'b11;
     always @(posedge clk or negedge CPU_RESETN) begin
         if (!CPU_RESETN)
@@ -45,7 +36,6 @@ module training_top #(
     end
     wire reset = reset_pipe[1];
 
-    // UART
     wire [7:0] rx_data;
     wire       rx_valid;
     wire       rx_error;
@@ -53,6 +43,7 @@ module training_top #(
     wire       tx_start;
     wire [7:0] tx_data;
 
+    // UART
     uart_rx #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) receiver (
         .clk(clk), .reset(reset), .rx(UART_TXD_IN),
         .data(rx_data), .valid(rx_valid), .frame_error(rx_error)
@@ -63,7 +54,6 @@ module training_top #(
         .tx(UART_RXD_OUT), .busy(tx_busy)
     );
 
-    // Trainer
     wire         start_train;
     wire [15:0]  seed;
     wire [15:0]  epochs;
@@ -80,7 +70,7 @@ module training_top #(
     wire [127:0] panel_state;
     wire [15:0]  epochs_total;
     wire         training_active;
-    wire [2:0]   ctl_status;     // {error, success, busy}
+    wire [2:0]   ctl_status;
     wire         nn_loaded;
     wire         core_busy;
     wire [15:0]  epoch;
@@ -95,6 +85,7 @@ module training_top #(
     wire [191:0] w2_flat;
     wire [95:0]  b2_flat;
 
+    // the trainer
     trainer_core learner (
         .clk(clk), .reset(reset),
         .start_train(start_train), .seed(seed), .epochs(epochs),
@@ -105,8 +96,6 @@ module training_top #(
         .w1_flat(w1_flat), .b1_flat(b1_flat), .w2_flat(w2_flat), .b2_flat(b2_flat)
     );
 
-    // The 8-bit version of the learned network, run on the matrix engines (as in Mode A).
-    // Its weights are written by the PC after training (LOADW), so nothing is reloaded.
     wire         nn_wr_en, nn_req, nn_done_raw, nn_done, nn_start, nn_panel_done;
     wire         nn_busy;
     wire [3:0]   nn_wr_index;
@@ -118,6 +107,7 @@ module training_top #(
 
     wire [31:0]  nn_core_inputs;
     wire [1:0]   nn_core_engine;
+    // the 8-bit network on the matrix engines (weights come from the PC after training)
     core_arbiter nn_arbiter (
         .clk(clk), .reset(reset),
         .a_req(nn_req), .a_inputs(nn_inputs), .a_engine(nn_engine), .a_done(nn_done),
@@ -136,6 +126,7 @@ module training_top #(
         .hidden_raw(nn_hidden_raw), .scores(nn_scores), .decision(nn_decision)
     );
 
+    // the UART protocol
     trainer_controller #(.CLK_HZ(CLK_HZ)) controller (
         .clk(clk), .reset(reset),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
@@ -156,6 +147,7 @@ module training_top #(
         .status(ctl_status)
     );
 
+    // buttons and PC share the trainer
     trainer_arbiter trainer_share (
         .clk(clk), .reset(reset),
         .a_train(pc_train), .a_seed(pc_seed), .a_epochs(pc_epochs),
@@ -168,10 +160,7 @@ module training_top #(
         .train_started(train_started)
     );
 
-    // The panel: buttons, switches, LEDs and the 7-segment display
-    // The panel only takes the answers to its own requests (the arbiters route each answer to the
-    // source that asked). A run the PC asked for must not change the display, the answer count or
-    // what the page sees as "Play pressed on the board".
+    // the panel only takes the answers to its own requests
     wire        shown_valid = panel_classify_done | nn_panel_done;
     wire [1:0]  shown_decision = nn_panel_done ? nn_decision : class_decision;
     board_panel #(.CLK_HZ(CLK_HZ), .MODE(1)) panel (

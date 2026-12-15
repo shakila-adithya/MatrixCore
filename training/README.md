@@ -11,5 +11,5 @@
 
 ```bash
 python training/pc_trainer/train.py
-python scripts/generate_nn_artifacts.py
+python scripts/generate/generate_nn_artifacts.py
 ```

@@ -1,10 +1,6 @@
+// The training page: Train button, progress, results, and then classify with what the chip learned.
+// It asks the server (GET /mode) which backend it is talking to.
 (() => {
-  // ---- Mode B: the FPGA teaches itself the iris task ----------------------------------
-  // The page asks the server which bitstream it is talking to (GET /mode) and opens the
-  // matching view: "inference" -> run the trained network, "training" -> train on the FPGA.
-  // There is no switch: the board holds one bitstream at a time, and each server serves one.
-  // Training itself happens on the chip (or in the Python model of it). The page starts it,
-  // shows the progress, draws the weights the chip learned, and asks it about flowers.
   const M = NN_MODEL;
   const $ = id => document.getElementById(id);
   const NEW_SAMPLE = [6.1, 2.8, 4.6, 1.4];   // same flower as NEW_SAMPLE in run_inference.py
@@ -35,7 +31,7 @@
     $("tabTrain").classList.toggle("sel", v === "B");
     $("tabClassify").classList.toggle("sel", v === "A");
   }
-  // The two steps of Mode B: train, then classify with what was learned. Classify unlocks
+  // The two steps: train, then classify with what was learned. Classify unlocks
   // once the trained network is ready, and the user can switch freely in both directions.
   function unlockClassify(on) {
     const b = $("tabClassify");
@@ -212,10 +208,6 @@
   let animModel = null;
   let switchTimer = null;
 
-  // ---- classify view: the systolic animation with the weights the chip learned -------
-  // The animation is the Mode A page. It runs the learned weights converted to 8 bit (the
-  // server does the conversion), and the server also asks the chip, so the page shows the
-  // chip's own answer next to what the animation computes.
   async function prepareClassifyView() {
     clearTimeout(switchTimer);
     try {
@@ -232,7 +224,7 @@
     clearTimeout(switchTimer);
     $("classifyCta").hidden = true;
     showView("A");
-    $("engineBox").hidden = false;     // the board runs the trained network on any of the three engines
+    $("engineBox").hidden = false;
     intro.textContent = "The FPGA trained this network from random weights. Pick a matrix engine and change the flower, then press Play and the engine " +
       "runs the network step by step. The badge shows where it ran.";
     if (flower) { raw = flower.slice(); x = raw.map((v, i) => quantise(v, M.features[i])); }
@@ -267,7 +259,7 @@
     resetNodes();
     clearTimeout(classifyTimer);
     classifyId++;                               // drop any answer still on its way
-    if (trained && animModel) showClassify();   // moving a slider after training opens the systolic view
+    if (trained && animModel) showClassify();
   }
 
   async function classify() {
@@ -381,9 +373,6 @@
     prepareClassifyView();
   }
 
-  // The chip finishes in milliseconds, far too fast to watch. So the page replays the same
-  // training epoch by epoch (history comes from the Python model of the chip) at a pace
-  // that can be followed. The final weights are the chip's own when a board is connected.
   function play(st, instant) {
     if (!Array.isArray(st.history) || !Array.isArray(st.test_results)) {
       trainBtn.disabled = false; trainBtn.textContent = trainLabel();

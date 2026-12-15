@@ -1,8 +1,6 @@
 `timescale 1ns/1ps
 
-// bias_shift: (accumulator + bias) >>> shift, an arithmetic shift (rounds towards minus infinity).
-// The expected value is computed here with plain 64-bit integer arithmetic and a floor division,
-// not with a shift, so it checks the hardware independently.
+// Tests bias_shift. The expected value is worked out with plain integer maths, not a shift, so the check is independent.
 module tb_bias_shift;
 
     reg  signed [31:0] accumulator;
@@ -36,20 +34,19 @@ module tb_bias_shift;
 
     integer s, i;
     initial begin
-        // fixed cases, including the bias and shift of a real layer
+
         check(0, 0, 0);
         check(100, 0, 0);
         check(-100, 0, 0);
         check(1000, -2707, 7);
-        check(-5, 0, 1);       // -3, not -2: rounds towards minus infinity
-        check(5, 0, 1);        // 2
-        check(-1, 0, 7);       // -1
-        check(127, 1, 7);      // 1
+        check(-5, 0, 1);
+        check(5, 0, 1);
+        check(-1, 0, 7);
+        check(127, 1, 7);
         check(2147483647, 0, 31);
         check(-2147483647 - 1, 0, 31);
         check(2147483647, -2147483647 - 1, 5);
 
-        // every shift for several values
         for (s = 0; s < 32; s = s + 1) begin
             check(12345, 0, s);
             check(-12345, 0, s);
@@ -57,7 +54,6 @@ module tb_bias_shift;
             check(-65000, -631, s);
         end
 
-        // random values
         for (i = 0; i < 3000; i = i + 1)
             check($urandom_range(0, 300000) - 150000, $urandom_range(0, 8000) - 4000, $urandom_range(0, 12));
 

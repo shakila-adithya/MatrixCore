@@ -1,63 +1,50 @@
 `timescale 1ns/1ps
 
-// The part of the FPGA that LEARNS. It trains the 4 -> 4 -> 3 iris network from random
-// starting weights, one flower at a time, then measures its own accuracy.
-// Python model of every step: training/fpga_trainer_model/fixed_point_trainer.py
-// (the testbenches check this core against it bit for bit).
+// The part that learns. It trains the 4 -> 4 -> 3 network from random weights, then counts how many
+// flowers it gets right. Checked bit for bit against training/fpga_trainer_model/fixed_point_trainer.py.
 //
-// For every training flower the core runs, in this order:
-//   F1    layer 1:  h = ReLU((W1 x + b1) >> 8)
-//   F2    layer 2:  sum2 = W2 h + b2
-//   ARG   the species with the biggest sum2 is the guess
-//   ERR   e = (sum2 >> 8) - target          target is 32 for the right species, else 0
-//   BACK  dh = (W2 transposed x e) >> 8     zero where ReLU was off, uses the OLD W2
-//   UPD2  W2 -= (e x h)  >> (LR_SHIFT+2)    and b2 -= e x 2^8 >> LR_SHIFT
-//   UPD1  W1 -= (dh x x) >> (LR_SHIFT+2)    and b1 -= dh x 2^8 >> LR_SHIFT
-// After `epochs` passes over the 120 training flowers it runs the network (no learning) on all
-// 150 flowers and counts how many are right: train_hits (first 120) and test_hits (last 30).
+// For each flower:
+//   F1 layer 1, F2 layer 2, ARG pick the guess, ERR error against the right answer,
+//   BACK send the error back to layer 1, UPD2 and UPD1 nudge the weights.
+// After all epochs it runs every flower once without learning and counts train_hits and test_hits.
+// start_classify runs one flower through the learned network.
 //
-// One multiplier is shared by everything. Each product takes three clocks: fetch the two
-// operands, multiply, use the result. That keeps every clock cycle short.
-//
-// Number formats: inputs int8 (scale 32), weights int16 (scale 256), biases and sums int32.
-//
-// Modes: start_train (from scratch), start_classify (one flower with the trained weights).
+// One shared multiplier does all the maths, a few clocks per product. Inputs are int8, weights int16, sums int32.
 module trainer_core #(
-    parameter LR_SHIFT    = 7,     // learning rate = 2^-LR_SHIFT
-    parameter TRAIN_COUNT = 120,   // flowers 0..119 in the data ROM are for training
-    parameter TOTAL_COUNT = 150    // flowers 120..149 are the held-out test flowers
+    parameter LR_SHIFT    = 7,
+    parameter TRAIN_COUNT = 120,
+    parameter TOTAL_COUNT = 150
 ) (
     input  wire         clk,
     input  wire         reset,
 
     input  wire         start_train,
-    input  wire [15:0]  seed,            // random start, 0 is replaced by ACE1
-    input  wire [15:0]  epochs,          // passes over the training flowers
+    input  wire [15:0]  seed,
+    input  wire [15:0]  epochs,
 
     input  wire         start_classify,
-    input  wire [31:0]  classify_x,      // 4 x int8, element i at [8*i +: 8]
+    input  wire [31:0]  classify_x,
 
     output wire         busy,
-    output reg          epoch_done,      // one clock pulse after every finished epoch
-    output reg  [15:0]  epoch,           // epochs finished so far
-    output wire [15:0]  epochs_total,    // epochs asked for by the last TRAIN
-    output wire         training_active, // busy training or scoring (not classifying)
-    output reg          train_finished,  // one clock pulse when training and scoring are done
-    output reg  [7:0]   train_hits,      // right answers on the 120 training flowers
-    output reg  [7:0]   test_hits,       // right answers on the 30 test flowers
+    output reg          epoch_done,
+    output reg  [15:0]  epoch,
+    output wire [15:0]  epochs_total,
+    output wire         training_active,
+    output reg          train_finished,
+    output reg  [7:0]   train_hits,
+    output reg  [7:0]   test_hits,
 
-    output reg          classify_done,   // one clock pulse
-    output reg  [95:0]  class_scores,    // 3 x int32 sums, element k at [32*k +: 32]
+    output reg          classify_done,
+    output reg  [95:0]  class_scores,
     output reg  [1:0]   class_decision,
 
-    // the network as it is now (for tests and for reading it back)
-    output wire [255:0] w1_flat,         // 16 x int16, element row*4+col at [16*i +: 16]
-    output wire [127:0] b1_flat,         // 4 x int32
-    output wire [191:0] w2_flat,         // 12 x int16
-    output wire [95:0]  b2_flat          // 3 x int32
+    output wire [255:0] w1_flat,
+    output wire [127:0] b1_flat,
+    output wire [191:0] w2_flat,
+    output wire [95:0]  b2_flat
 );
 
-    // ------------------------------------------------------------ states
+    // states
     localparam [3:0] S_IDLE = 4'd0,  S_INIT = 4'd1, S_LOAD = 4'd2, S_F1  = 4'd3,
                      S_F2   = 4'd4,  S_ARG  = 4'd5, S_ERR  = 4'd6, S_BACK = 4'd7,
                      S_UPD2 = 4'd8,  S_UPD1 = 4'd9, S_NEXT = 4'd10;
@@ -65,33 +52,32 @@ module trainer_core #(
 
     reg [3:0] state;
     reg [1:0] mode;
-    reg [1:0] tp;             // term phase: 0 fetch, 1 multiply, 2 use
-    reg [1:0] jj, ii;         // outer and inner loop counters
-    reg [7:0] idx;            // which flower
+    reg [1:0] tp;
+    reg [1:0] jj, ii;
+    reg [7:0] idx;
     reg [15:0] epochs_target;
-    reg [4:0] draw_count;     // clocks spent on the current random weight
-    reg [4:0] weight_n;       // which of the 28 weights is being drawn
+    reg [4:0] draw_count;
+    reg [4:0] weight_n;
 
     assign busy = (state != S_IDLE);
     assign epochs_total = epochs_target;
     assign training_active = (state != S_IDLE) && (mode != M_CLASSIFY);
 
-    // ------------------------------------------------------------ the network
+    // the network
     reg signed [15:0] w1 [0:15];
     reg signed [31:0] b1 [0:3];
     reg signed [15:0] w2 [0:11];
     reg signed [31:0] b2 [0:2];
 
-    // working values for the current flower
     reg signed [7:0]  x   [0:3];
     reg        [1:0]  label;
-    reg signed [31:0] h   [0:3];     // hidden values after ReLU
-    reg signed [31:0] sum2 [0:2];    // layer 2 sums
-    reg signed [31:0] e   [0:2];     // output errors
-    reg signed [31:0] dh  [0:3];     // hidden errors
+    reg signed [31:0] h   [0:3];
+    reg signed [31:0] sum2 [0:2];
+    reg signed [31:0] e   [0:2];
+    reg signed [31:0] dh  [0:3];
 
-    // the shared multiplier
-    reg signed [31:0] acc, opa, opb, prod;
+    // the shared multiplier (two clocks, so it meets 100 MHz)
+    reg signed [31:0] acc, opa, opb, prod_m, prod, step;
 
     genvar g;
     generate
@@ -109,24 +95,22 @@ module trainer_core #(
         end
     endgenerate
 
-    // ------------------------------------------------------------ random start
     wire [15:0] lfsr_state;
     wire        lfsr_load = (state == S_IDLE) && start_train;
     wire        lfsr_step = (state == S_INIT) && (draw_count < 5'd16);
 
+    // random starting weights
     lfsr16 randomizer (
         .clk(clk), .reset(reset), .load(lfsr_load), .seed(seed),
         .step(lfsr_step), .state(lfsr_state)
     );
 
-    // ------------------------------------------------------------ the flowers
     wire [31:0] rom_x;
     wire [1:0]  rom_label;
 
     train_data_rom flowers (.addr(idx), .x(rom_x), .label(rom_label));
 
-    // ------------------------------------------------------------ helpers
-    // arithmetic shift right with rounding to nearest, ties up
+    // helpers: shift right with rounding, and limit to 16 bits
     function signed [31:0] rshift(input signed [31:0] value, input integer shift);
         reg signed [31:0] rounded;
         begin
@@ -143,21 +127,18 @@ module trainer_core #(
         end
     endfunction
 
-    // the running sum, including the first term's starting value
     wire signed [31:0] base = (state == S_F1) ? b1[jj] :
                               (state == S_F2) ? b2[jj] : 32'sd0;
     wire signed [31:0] acc_next = ((ii == 2'd0) ? base : acc) + prod;
 
-    // the guess: biggest layer 2 sum, ties go to the lowest index (same rule as Mode A)
+    // the guess is the biggest layer 2 sum (ties go to the lowest index)
     wire [1:0] guess = (sum2[1] > sum2[0]) ? ((sum2[2] > sum2[1]) ? 2'd2 : 2'd1)
                                            : ((sum2[2] > sum2[0]) ? 2'd2 : 2'd0);
 
-    // last inner index of the current dot product
     wire last_inner = (state == S_BACK) ? (ii == 2'd2) : (ii == 2'd3);
 
     integer n;
 
-    // ------------------------------------------------------------ the controller
     always @(posedge clk) begin
         epoch_done     <= 1'b0;
         train_finished <= 1'b0;
@@ -169,7 +150,7 @@ module trainer_core #(
             draw_count <= 5'd0;  weight_n <= 5'd0;
             train_hits <= 8'd0;  test_hits <= 8'd0;
             class_scores <= 96'd0;  class_decision <= 2'd0;
-            acc <= 32'sd0;  opa <= 32'sd0;  opb <= 32'sd0;  prod <= 32'sd0;
+            acc <= 32'sd0;  opa <= 32'sd0;  opb <= 32'sd0;  prod_m <= 32'sd0;  prod <= 32'sd0;  step <= 32'sd0;
             label <= 2'd0;
             for (n = 0; n < 16; n = n + 1) w1[n] <= 16'sd0;
             for (n = 0; n < 12; n = n + 1) w2[n] <= 16'sd0;
@@ -192,7 +173,7 @@ module trainer_core #(
                     end
                 end
 
-                // random weights: 16 steps of the LFSR, then take its low byte minus 128
+                // draw the random weights
                 S_INIT: begin
                     if (draw_count < 5'd16) begin
                         draw_count <= draw_count + 5'd1;
@@ -211,7 +192,7 @@ module trainer_core #(
                     end
                 end
 
-                // pick up the flower
+                // pick up the next flower
                 S_LOAD: begin
                     if (mode == M_CLASSIFY) begin
                         for (n = 0; n < 4; n = n + 1) x[n] <= classify_x[8*n +: 8];
@@ -223,7 +204,7 @@ module trainer_core #(
                     state <= S_F1;
                 end
 
-                // dot products: fetch, multiply, use
+                // dot products: fetch, multiply, wait, use
                 S_F1, S_F2, S_BACK, S_UPD2, S_UPD1: begin
                     case (tp)
                         2'd0: begin
@@ -232,13 +213,18 @@ module trainer_core #(
                                 S_F2:   begin opa <= w2[{jj, ii}]; opb <= h[ii]; end
                                 S_BACK: begin opa <= w2[{ii, jj}]; opb <= e[ii]; end
                                 S_UPD2: begin opa <= e[jj];        opb <= h[ii]; end
-                                default:begin opa <= dh[jj];       opb <= x[ii]; end   // S_UPD1
+                                default:begin opa <= dh[jj];       opb <= x[ii]; end
                             endcase
                             tp <= 2'd1;
                         end
                         2'd1: begin
-                            prod <= opa * opb;
+                            prod_m <= opa * opb;
                             tp <= 2'd2;
+                        end
+                        2'd2: begin
+                            prod <= prod_m;
+                            step <= rshift(prod_m, LR_SHIFT + 2);
+                            tp <= 2'd3;
                         end
                         default: begin
                             tp <= 2'd0;
@@ -266,7 +252,7 @@ module trainer_core #(
                                 end else ii <= ii + 2'd1;
 
                                 S_UPD2: begin
-                                    w2[{jj, ii}] <= sat16(w2[{jj, ii}] - rshift(prod, LR_SHIFT + 2));
+                                    w2[{jj, ii}] <= sat16(w2[{jj, ii}] - step);
                                     if (ii == 2'd0)
                                         b2[jj] <= b2[jj] - rshift(e[jj] <<< 8, LR_SHIFT);
                                     if (ii == 2'd3) begin
@@ -276,8 +262,8 @@ module trainer_core #(
                                     end else ii <= ii + 2'd1;
                                 end
 
-                                default: begin   // S_UPD1
-                                    w1[{jj, ii}] <= sat16(w1[{jj, ii}] - rshift(prod, LR_SHIFT + 2));
+                                default: begin
+                                    w1[{jj, ii}] <= sat16(w1[{jj, ii}] - step);
                                     if (ii == 2'd0)
                                         b1[jj] <= b1[jj] - rshift(dh[jj] <<< 8, LR_SHIFT);
                                     if (ii == 2'd3) begin
@@ -291,7 +277,7 @@ module trainer_core #(
                     endcase
                 end
 
-                // the guess is known: learn from it, count it, or report it
+                // use the guess: learn from it, count it, or report it
                 S_ARG: begin
                     case (mode)
                         M_TRAIN: begin
@@ -304,7 +290,7 @@ module trainer_core #(
                             end
                             state <= S_NEXT;
                         end
-                        default: begin   // M_CLASSIFY
+                        default: begin
                             class_scores   <= {sum2[2], sum2[1], sum2[0]};
                             class_decision <= guess;
                             classify_done  <= 1'b1;
@@ -313,6 +299,7 @@ module trainer_core #(
                     endcase
                 end
 
+                // error = layer 2 sum minus the target (32 for the right species)
                 S_ERR: begin
                     for (n = 0; n < 3; n = n + 1)
                         e[n] <= (sum2[n] >>> 8) - ((label == n) ? 32'sd32 : 32'sd0);
@@ -320,7 +307,7 @@ module trainer_core #(
                     state <= S_BACK;
                 end
 
-                // next flower, next epoch, or the end
+                // next flower, next epoch, or finish
                 S_NEXT: begin
                     if (mode == M_TRAIN) begin
                         if (idx == TRAIN_COUNT - 1) begin
@@ -332,7 +319,7 @@ module trainer_core #(
                             idx <= idx + 8'd1;
                         end
                         state <= S_LOAD;
-                    end else begin   // M_EVAL
+                    end else begin
                         if (idx == TOTAL_COUNT - 1) begin
                             train_finished <= 1'b1;
                             state <= S_IDLE;

@@ -1,5 +1,4 @@
-"""Tests for the Mode B server (no board needed: a simulated chip stands in for it).
-Run: python software/training/test_training_server.py"""
+"""Tests for training_server.py. A simulated chip stands in for the board."""
 import json
 import struct
 import sys
@@ -18,8 +17,7 @@ host, fp = srv.host, srv.fp
 
 
 class FakeChip:
-    """Answers like the board does, using the integer model. TRAIN keeps it 'working' for a
-    few STATUS polls, and DUMP/CLASSIFY are refused while it works, as on the real chip."""
+    """Answers like the board does, using the integer model. TRAIN keeps it 'working' for a"""
     def __init__(self, split):
         self.split, self.net, self.polls_left, self.epochs, self.trained = split, None, 0, 0, False
         self.log = []
@@ -249,7 +247,7 @@ class BoardBackend(unittest.TestCase):
         self.assertEqual(st['initial'], fp.initial_weights(0x1234))
         self.assertGreater(st['run_id'], before)
         self.assertEqual(len(st['history']), 101)
-        self.assertEqual(len(self.chip.words), 15)          # the 8-bit network was written to the matrix engines
+        self.assertEqual(len(self.chip.words), 15)
         self.assertEqual(self.service.forward([9, -18, 15, 8], 2)['cycles'], srv.nc.ENGINE_CYCLES[2][0])
 
     def test_pc_trainings_get_their_own_run_id(self):

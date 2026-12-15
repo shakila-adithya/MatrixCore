@@ -1,5 +1,4 @@
-"""Tests for the Mode B host code (packets only, no board needed).
-Run: python software/training/test_train_on_fpga.py"""
+"""Tests for train_on_fpga.py (packets only, no board needed)."""
 import struct
 import sys
 import unittest

@@ -1,9 +1,12 @@
 `timescale 1ns/1ps
+
+// Systolic matrix multiplier: a grid of small cells, data moves one cell per clock (about 12 clocks for 4x4).
 module systolic_matrix_multiplier #(parameter N=4)(
     input wire clk,reset,start,
     input wire [8*N*N-1:0] matrix_a,matrix_b,
     output reg [32*N*N-1:0] matrix_c,
     output wire busy,output reg done);
+    // states: wait, clear, feed the edges for CYCLES clocks, store the results
     localparam IDLE=0,CLEAR=1,COMPUTE=2,STORE=3;
     localparam CYCLES=3*N-2, TW=(CYCLES<=1?1:$clog2(CYCLES));
     reg [1:0] state;

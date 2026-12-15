@@ -1,4 +1,6 @@
 `timescale 1ns/1ps
+
+// UART transmitter (8N1). Pulse start with a byte on data; busy is high while it is sent.
 module uart_tx #(parameter CLK_HZ=100000000, BAUD=115200)(
     input wire clk,reset,start,input wire [7:0] data,
     output wire tx,output reg busy);

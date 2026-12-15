@@ -1,10 +1,4 @@
-// The arithmetic of the on-chip trainer's forward pass, in JavaScript, so the page can run the
-// network at every epoch of the playback. It must give the same integers as forward() in
-// training/fpga_trainer_model/fixed_point_trainer.py (software/training/test_training_server.py
-// checks that with Node).
-//
-//   hidden = max(0, (W1 x + b1) >> 8)        sums = W2 hidden + b2        species = biggest sum
-// ">> 8" on whole numbers is floor division by 256, which is what Math.floor does here.
+// The chip's integer maths in JavaScript (same rounding and shifts), used by the page to follow the training.
 (function (root) {
   function forward(net, x) {
     const acc1 = net.w1.map((row, j) => row.reduce((s, w, i) => s + w * x[i], net.b1[j]));

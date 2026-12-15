@@ -1,9 +1,7 @@
 `timescale 1ns/1ps
 
-// Checks nn_inference_core against the Python integer model, for all three matrix engines.
-// nn_vectors_pkg (generated) holds every iris flower, extreme values and random int8 inputs,
-// each with the exact hidden values, scores and class the Python model computes. The core's
-// weights start at zero, so every check first writes the model's 15 words (model_word) into it.
+// Tests the network core on all three engines against the Python model (hidden values, scores, species, cycle counts).
+// The weights start at zero, so each check first writes the model's 15 words into the core.
 module nn_core_check #(
     parameter ENGINE = 0
 ) (
@@ -92,7 +90,6 @@ module nn_core_check #(
         for (i = 0; i < VECTOR_COUNT; i = i + 1)
             run_vector(i);
 
-        // reset in the middle of a run, then a normal run must still work
         @(negedge clk); inputs = vector_input(7); start = 1'b1;
         @(negedge clk); start = 1'b0;
         repeat (3) @(negedge clk);
@@ -101,17 +98,13 @@ module nn_core_check #(
         if (busy || done) $fatal(1, "ENGINE %0d: still active after reset", ENGINE);
         reset = 1'b0;
         repeat (2) @(negedge clk);
-        load_model;                // a reset clears the weights too
+        load_model;
         run_vector(60);
 
         finished = 1'b1;
     end
 endmodule
 
-// One core with all three engines (ENGINE = 3). Every vector runs on every engine; the results
-// must equal the Python model, and the cycle counters must show each engine's own speed.
-// Expected counts: engine latency (96 / 6 / 12 clocks per 4x4 product) + 2 per layer
-// (the start clock and the done clock), and two more clocks of glue in the total.
 module nn_core_all_check (
     input  wire clk,
     output reg  finished,
@@ -195,7 +188,7 @@ module nn_core_all_check (
         reset = 1'b0;
         repeat (2) @(negedge clk);
         load_model;
-        // engines in turn, then switching engine on every request
+
         for (e = 0; e < 3; e = e + 1)
             for (i = 0; i < VECTOR_COUNT; i = i + 1)
                 run_vector(e, i);
