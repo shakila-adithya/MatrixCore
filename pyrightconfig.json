@@ -2,6 +2,7 @@
   "extraPaths": [
     "software/inference",
     "training/fpga_trainer_model",
+    "training/pc_trainer",
     "software/training"
   ]
 }
