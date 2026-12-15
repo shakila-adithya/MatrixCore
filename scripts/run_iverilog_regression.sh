@@ -42,14 +42,11 @@ grep -Fxq \
 
 echo "PASS: Python reference and ReLU"
 
-# Mode A: pretrained network
-bash scripts/run_inference_verification.sh
-
-# Mode B: the chip that trains itself
+# The network, the board panel and the chip that trains itself
 bash scripts/run_training_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"
-echo "Matrix and UART suites: 5/5, inference suites: 6/6, training suites: 2/2"
+echo "Matrix and UART suites: 5/5, network, panel and training suites: 6/6"
 echo "Logs: $LOG"
 echo "========================================"

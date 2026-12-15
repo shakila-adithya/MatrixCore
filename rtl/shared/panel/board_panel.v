@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// The board's front panel, the same for Mode A (fixed weights) and Mode B (the chip trains itself).
+// The board's front panel, for the design in which the chip trains itself.
 //
 //   BTNL / BTNR   previous / next measurement (sepal length, sepal width, petal length, petal width)
 //   BTNU / BTND   +0.1 / -0.1 cm on the selected one (hold to repeat), within the page's slider range
@@ -27,7 +27,7 @@
 //   11..12 seed of the last training started here, 13..14 its epochs, 15 count of trainings started here
 module board_panel #(
     parameter CLK_HZ = 100000000,
-    parameter MODE   = 0           // 0 = Mode A, 1 = Mode B
+    parameter MODE   = 0           // 1 = the trainer's panel (the only one in use)
 ) (
     input  wire         clk,
     input  wire         reset,
@@ -44,7 +44,7 @@ module board_panel #(
     output wire [15:0]  train_epochs,
     output wire         use_engines,       // classify on the 8-bit matrix engines
 
-    // what happened (from whichever side asked)
+    // what happened to the panel's own requests (answers to the PC's requests are not passed in)
     input  wire         result_valid,      // pulse: an answer is ready
     input  wire [1:0]   result_decision,
     input  wire         result_has_cycles,

@@ -65,7 +65,7 @@ module trainer_controller #(
     input  wire [127:0] panel_state,        // board_panel state_out
     output wire         nn_loaded,          // all 15 words of the 8-bit network are in
 
-    // 8-bit network on the matrix engines (nn_inference_core with WRITABLE_WEIGHTS)
+    // 8-bit network on the matrix engines (nn_inference_core)
     output reg          nn_wr_en,
     output reg  [3:0]   nn_wr_index,
     output wire [31:0]  nn_wr_data,

@@ -15,6 +15,30 @@ package nn_vectors_pkg;
     // The made-up demo flower (not in the data set), see run_inference.py NEW_SAMPLE.
     localparam int NEW_SAMPLE_INDEX = 150;
 
+    // The model's parameters as the 15 words nn_inference_core takes through wr_en / wr_index /
+    // wr_data (also the words LOADW sends over the UART).
+    localparam int PARAMETER_COUNT = 15;
+    function automatic logic [31:0] model_word(input int index);
+        case (index)
+            0: model_word = 32'hD3D913ED;
+            1: model_word = 32'hF400F1D4;
+            2: model_word = 32'h5E7FE7F1;
+            3: model_word = 32'hCFCB19E8;
+            4: model_word = 32'h000000A8;
+            5: model_word = 32'h00000277;
+            6: model_word = 32'hFFFFF56D;
+            7: model_word = 32'h000000B0;
+            8: model_word = 32'h00000007;
+            9: model_word = 32'h46CBFC3C;
+            10: model_word = 32'hC89E26D4;
+            11: model_word = 32'hF27FDDF2;
+            12: model_word = 32'hFFFFFB60;
+            13: model_word = 32'h00000882;
+            14: model_word = 32'hFFFFFC1F;
+            default: model_word = 32'hx;
+        endcase
+    endfunction
+
     function automatic logic [31:0] vector_input(input int index);
         case (index)
             0: vector_input = 32'hD6D620E3;

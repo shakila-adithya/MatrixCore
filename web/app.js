@@ -357,6 +357,9 @@
   }
 
   async function runStages(untilEnd) {
+    // The chip is asked only when a run starts (Play), never because a slider, the engine or the
+    // board's buttons moved: moving things must not make the board compute.
+    if (stage === 0) checkBackend();
     const id = ++runId;
     busy = true; paused = false; setButtons();
     try {
@@ -446,7 +449,7 @@
     $("cycles").title = "From simulation. With the board connected this shows the count the board measured.";
   }
   engineButtons.forEach(b => {
-    b.onclick = () => { setEngine(b.dataset.mode); reset(); checkBackend(); };
+    b.onclick = () => { setEngine(b.dataset.mode); reset(); checkId++; };
   });
   setEngine(engineMode);
 
@@ -458,7 +461,7 @@
   function changed() {
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
-    checkBackend();
+    checkId++;           // drop any answer still on its way for the old flower
   }
 
   $("inputs").replaceChildren();
@@ -506,7 +509,6 @@
   });
 
   reset();
-  checkBackend();
   // ---- The board's own buttons (rtl/shared/panel/board_panel.v, panel.js) -------------
   // panel.js turns what the buttons and the switch do into events; this page follows them: the
   // sliders move, the engine selector follows the switch, and Play on the board plays here.
@@ -519,7 +521,7 @@
     },
     "board-engine": e => {
       const name = ENGINE_NAMES[e.detail.engine];
-      if (name && name !== engineMode) { setEngine(name); reset(); checkBackend(); }
+      if (name && name !== engineMode) { setEngine(name); reset(); checkId++; }
     },
     "board-play": () => {
       if ($("viewA").hidden) return;     // the training page shows its own result (train.js)

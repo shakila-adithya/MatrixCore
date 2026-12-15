@@ -218,13 +218,12 @@ module tb_training_uart;
     endtask
 
     // ---- The 8-bit network on the matrix engines (LOADW / INFER) -------
-    // Reference: the same core with the fixed Mode A weights, driven directly. Loading those same
-    // weights through the UART must make the chip answer identically, cycle counts included.
-    wire [127:0] rom_w1, rom_b1, rom_w2;
-    wire [95:0]  rom_b2;
-    wire [4:0]   rom_sh;
-    nn_weights_rom rom (.layer1_weights(rom_w1), .layer1_bias(rom_b1), .layer1_shift(rom_sh),
-                        .layer2_weights(rom_w2), .layer2_bias(rom_b2));
+    // Reference: a separate core given the model's fixed weights (nn_vectors_pkg::model_word, made
+    // by the Python model), driven directly. Loading those same weights through the UART must make
+    // the chip answer identically, cycle counts included.
+    reg         ref_wr_en = 1'b0;
+    reg  [3:0]  ref_wr_index = 4'd0;
+    reg  [31:0] ref_wr_data = 32'd0;
 
     reg         ref_start = 1'b0;
     reg  [31:0] ref_inputs = 32'd0;
@@ -236,19 +235,25 @@ module tb_training_uart;
     wire [95:0]  ref_scores;
     nn_inference_core #(.ENGINE(3)) reference_core (
         .clk(clk), .reset(!resetn), .start(ref_start), .inputs(ref_inputs), .engine_select(ref_engine),
-        .wr_en(1'b0), .wr_index(4'd0), .wr_data(32'd0),
+        .wr_en(ref_wr_en), .wr_index(ref_wr_index), .wr_data(ref_wr_data),
         .engine_used(ref_used), .cycles_total(ref_total), .cycles_l1(ref_l1), .cycles_l2(ref_l2),
         .busy(), .done(ref_done), .hidden_raw(ref_hidden), .scores(ref_scores), .decision(ref_decision)
     );
 
+    // after the reset ends, give the reference core the model's 15 words
+    integer ref_w;
+    initial begin
+        wait (resetn);
+        for (ref_w = 0; ref_w < nn_vectors_pkg::PARAMETER_COUNT; ref_w = ref_w + 1) begin
+            @(negedge clk);
+            ref_wr_en = 1'b1; ref_wr_index = ref_w[3:0]; ref_wr_data = nn_vectors_pkg::model_word(ref_w);
+        end
+        @(negedge clk);
+        ref_wr_en = 1'b0;
+    end
+
     function automatic [31:0] param_word(input integer index);
-        case (index)
-            0, 1, 2, 3:     param_word = rom_w1[32*index +: 32];
-            4, 5, 6, 7:     param_word = rom_b1[32*(index-4) +: 32];
-            8:              param_word = {27'd0, rom_sh};
-            9, 10, 11:      param_word = rom_w2[32*(index-9) +: 32];
-            default:        param_word = rom_b2[32*(index-12) +: 32];
-        endcase
+        param_word = nn_vectors_pkg::model_word(index);
     endfunction
 
     task automatic load_word(input integer index);
@@ -330,6 +335,15 @@ module tb_training_uart;
     task automatic press_c(input integer ms);
         begin btn_c = 1; repeat (ms * 1000) @(negedge clk); btn_c = 0; repeat (30000) @(negedge clk); end
     endtask
+    // press one of the arrow buttons (1 up, 2 down, 3 left, 4 right) long enough to pass the debounce
+    task automatic press_arrow(input integer which);
+        begin
+            case (which) 1: btn_u = 1; 2: btn_d = 1; 3: btn_l = 1; default: btn_r = 1; endcase
+            repeat (25000) @(negedge clk);
+            btn_u = 0; btn_d = 0; btn_l = 0; btn_r = 0;
+            repeat (30000) @(negedge clk);
+        end
+    endtask
     task automatic flip_engine_switch;
         begin sw[0] = ~sw[0]; repeat (30000) @(negedge clk); end
     endtask
@@ -359,11 +373,15 @@ module tb_training_uart;
             if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel class %0d, PC gets %0d", p_flags[1:0], uart_class);
             if (led_all !== 16'd0) $fatal(1, "panel: the LEDs are not used, got %b", led_all);
             done_with_response();
+            // a run the PC asked for is not an answer to the panel: the count and the answer stay put
+            seq0 = p_seq;
+            read_panel;
+            if (p_seq !== seq0) $fatal(1, "panel: a PC CLASSIFY must not count as a panel answer");
             checks = checks + 1;
 
             // after the PC loaded the 8-bit network, Play runs on the matrix engines by itself (systolic first)
             for (i = 0; i < 15; i = i + 1) load_word(i);
-            read_panel;                 // the PC's own CLASSIFY above counted as an answer too
+            read_panel;
             seq0 = p_seq;
             press_c(25);
             read_panel;
@@ -374,7 +392,32 @@ module tb_training_uart;
             uart_class = observed[3 + 28];
             if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel class %0d on the engines, PC gets %0d", p_flags[1:0], uart_class);
             done_with_response();
+            seq0 = p_seq;
+            read_panel;
+            if (p_seq !== seq0 || p_cycles !== 16'd30) $fatal(1, "panel: a PC INFER must not change the panel's answer or cycle count");
             checks = checks + 1;
+
+            // Play classifies the flower the buttons have set now, not an old one: move petal length
+            // up by 2.0 cm (BTNR twice selects it) and compare with what the PC gets for the same x
+            begin : MOVE_FLOWER
+                reg [31:0] x_before;
+                x_before = dut.panel_x;
+                press_arrow(4); press_arrow(4);
+                for (i = 0; i < 20; i = i + 1) press_arrow(1);
+                read_panel;
+                if (p_tenths[2] !== 8'sd63) $fatal(1, "panel: petal length should be 6.3 cm, got %0d tenths", p_tenths[2]);
+                if (dut.panel_x === x_before) $fatal(1, "panel: the flower sent to the network did not change");
+                seq0 = p_seq;
+                press_c(25);
+                read_panel;
+                if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play on the moved flower should give one answer");
+                send_request(8'h22, dut.panel_x, 1'b0);
+                get_response(8'h22, 36);
+                uart_class = observed[3 + 28];
+                if (uart_class !== {6'd0, p_flags[1:0]}) $fatal(1, "panel: moved flower, panel says %0d, PC gets %0d", p_flags[1:0], uart_class);
+                done_with_response();
+                checks = checks + 1;
+            end
 
             // one flip of SW0: sequential engine, 198 clocks
             flip_engine_switch;
@@ -383,7 +426,7 @@ module tb_training_uart;
             seq0 = p_seq;
             press_c(25);
             read_panel;
-            if (p_seq !== seq0 + 8'd2 && p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play after the flip");
+            if (p_seq !== seq0 + 8'd1) $fatal(1, "panel: Play after the flip should give exactly one answer");
             if (p_cycles !== 16'd198 || p_engine_used !== 8'd0) $fatal(1, "panel: sequential run took %0d clocks on engine %0d", p_cycles, p_engine_used);
             checks = checks + 1;
 

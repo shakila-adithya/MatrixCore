@@ -2,7 +2,8 @@
 
 // Checks nn_inference_core against the Python integer model, for all three matrix engines.
 // nn_vectors_pkg (generated) holds every iris flower, extreme values and random int8 inputs,
-// each with the exact hidden values, scores and class the Python model computes.
+// each with the exact hidden values, scores and class the Python model computes. The core's
+// weights start at zero, so every check first writes the model's 15 words (model_word) into it.
 module nn_core_check #(
     parameter ENGINE = 0
 ) (
@@ -13,6 +14,9 @@ module nn_core_check #(
     import nn_vectors_pkg::*;
 
     reg          reset = 1'b1;
+    reg          wr_en = 1'b0;
+    reg  [3:0]   wr_index = 4'd0;
+    reg  [31:0]  wr_data = 32'd0;
     reg          start = 1'b0;
     reg  [31:0]  inputs = 32'd0;
     wire         busy, done;
@@ -24,11 +28,24 @@ module nn_core_check #(
 
     nn_inference_core #(.ENGINE(ENGINE)) dut (
         .clk(clk), .reset(reset), .start(start), .inputs(inputs), .engine_select(2'd0),
+        .wr_en(wr_en), .wr_index(wr_index), .wr_data(wr_data),
         .engine_used(engine_used),
         .cycles_total(cycles_total), .cycles_l1(cycles_l1), .cycles_l2(cycles_l2),
         .busy(busy), .done(done),
         .hidden_raw(hidden_raw), .scores(scores), .decision(decision)
     );
+
+    task automatic load_model;
+        integer w;
+        begin
+            for (w = 0; w < PARAMETER_COUNT; w = w + 1) begin
+                @(negedge clk);
+                wr_en = 1'b1; wr_index = w[3:0]; wr_data = model_word(w);
+            end
+            @(negedge clk);
+            wr_en = 1'b0;
+        end
+    endtask
 
     task automatic run_vector(input int index);
         integer waited;
@@ -70,6 +87,7 @@ module nn_core_check #(
         repeat (4) @(negedge clk);
         reset = 1'b0;
         repeat (2) @(negedge clk);
+        load_model;
 
         for (i = 0; i < VECTOR_COUNT; i = i + 1)
             run_vector(i);
@@ -83,6 +101,7 @@ module nn_core_check #(
         if (busy || done) $fatal(1, "ENGINE %0d: still active after reset", ENGINE);
         reset = 1'b0;
         repeat (2) @(negedge clk);
+        load_model;                // a reset clears the weights too
         run_vector(60);
 
         finished = 1'b1;
@@ -101,6 +120,9 @@ module nn_core_all_check (
     import nn_vectors_pkg::*;
 
     reg          reset = 1'b1;
+    reg          wr_en = 1'b0;
+    reg  [3:0]   wr_index = 4'd0;
+    reg  [31:0]  wr_data = 32'd0;
     reg          start = 1'b0;
     reg  [31:0]  inputs = 32'd0;
     reg  [1:0]   select = 2'd0;
@@ -113,11 +135,24 @@ module nn_core_all_check (
 
     nn_inference_core #(.ENGINE(3)) dut (
         .clk(clk), .reset(reset), .start(start), .inputs(inputs), .engine_select(select),
+        .wr_en(wr_en), .wr_index(wr_index), .wr_data(wr_data),
         .engine_used(engine_used),
         .cycles_total(cycles_total), .cycles_l1(cycles_l1), .cycles_l2(cycles_l2),
         .busy(busy), .done(done),
         .hidden_raw(hidden_raw), .scores(scores), .decision(decision)
     );
+
+    task automatic load_model;
+        integer w;
+        begin
+            for (w = 0; w < PARAMETER_COUNT; w = w + 1) begin
+                @(negedge clk);
+                wr_en = 1'b1; wr_index = w[3:0]; wr_data = model_word(w);
+            end
+            @(negedge clk);
+            wr_en = 1'b0;
+        end
+    endtask
 
     function automatic int layer_cycles(input int engine);
         layer_cycles = (engine == 0) ? 98 : (engine == 1) ? 8 : 14;
@@ -159,6 +194,7 @@ module nn_core_all_check (
         repeat (4) @(negedge clk);
         reset = 1'b0;
         repeat (2) @(negedge clk);
+        load_model;
         // engines in turn, then switching engine on every request
         for (e = 0; e < 3; e = e + 1)
             for (i = 0; i < VECTOR_COUNT; i = i + 1)

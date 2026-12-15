@@ -126,7 +126,7 @@ module training_top #(
         .core_start(nn_start), .core_inputs(nn_core_inputs), .core_engine(nn_core_engine)
     );
 
-    nn_inference_core #(.ENGINE(3), .WRITABLE_WEIGHTS(1)) matrix_network (
+    nn_inference_core #(.ENGINE(3)) matrix_network (
         .clk(clk), .reset(reset),
         .start(nn_start), .inputs(nn_core_inputs), .engine_select(nn_core_engine),
         .wr_en(nn_wr_en), .wr_index(nn_wr_index), .wr_data(nn_wr_data),
@@ -169,8 +169,11 @@ module training_top #(
     );
 
     // The panel: buttons, switches, LEDs and the 7-segment display
-    wire        shown_valid = classify_done | nn_done_raw;
-    wire [1:0]  shown_decision = nn_done_raw ? nn_decision : class_decision;
+    // The panel only takes the answers to its own requests (the arbiters route each answer to the
+    // source that asked). A run the PC asked for must not change the display, the answer count or
+    // what the page sees as "Play pressed on the board".
+    wire        shown_valid = panel_classify_done | nn_panel_done;
+    wire [1:0]  shown_decision = nn_panel_done ? nn_decision : class_decision;
     board_panel #(.CLK_HZ(CLK_HZ), .MODE(1)) panel (
         .clk(clk), .reset(reset),
         .btn_c(BTNC), .btn_u(BTNU), .btn_d(BTND), .btn_l(BTNL), .btn_r(BTNR), .sw(SW),
@@ -178,7 +181,7 @@ module training_top #(
         .train_req(panel_train), .train_seed(panel_seed), .train_epochs(panel_epochs),
         .use_engines(panel_use_engines),
         .result_valid(shown_valid), .result_decision(shown_decision),
-        .result_has_cycles(nn_done_raw), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
+        .result_has_cycles(nn_panel_done), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
         .train_busy(training_active), .train_done(train_finished), .engines_loaded(nn_loaded),
         .state_out(panel_state),
         .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
