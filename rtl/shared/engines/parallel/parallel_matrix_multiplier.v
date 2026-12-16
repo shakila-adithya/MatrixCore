@@ -1,18 +1,19 @@
 `timescale 1ns/1ps
 
-// Parallel matrix multiplier: every output has its own MAC, so all of them finish together (about 6 clocks for 4x4).
+// Fast but big: every answer has its own calculator, so all 16 are worked out at the same time.
 module parallel_matrix_multiplier #(parameter N=4)(input wire clk,reset,start,
     input wire [8*N*N-1:0] matrix_a,matrix_b,
     output reg [32*N*N-1:0] matrix_c,output wire busy,output reg done);
-    // states: wait, clear the MACs, multiply-add along k, store the results
+    // the steps: wait, clear the totals, multiply and add, save the answers
     localparam IDLE=0,CLEAR=1,COMPUTE=2,STORE=3;
     localparam KW=(N<=1?1:$clog2(N));
     reg [1:0] state;
-    reg [KW-1:0] k;
-    reg [8*N*N-1:0] a_buf,b_buf;
+    reg [KW-1:0] k;                  // which number of the row and column we are on
+    reg [8*N*N-1:0] a_buf,b_buf;     // saved copies of the inputs
     wire [32*N*N-1:0] results;
     assign busy=state!=IDLE;
     genvar i,j;
+    // one calculator for every answer (row i, column j)
     generate for(i=0;i<N;i=i+1) begin: ROW
         for(j=0;j<N;j=j+1) begin: COL
             wire signed [7:0] a=a_buf[8*(i*N+k)+:8];
@@ -26,9 +27,12 @@ module parallel_matrix_multiplier #(parameter N=4)(input wire clk,reset,start,
         else begin
             done<=0;
             case(state)
+                // start: save the inputs and begin
                 IDLE: if(start) begin a_buf<=matrix_a; b_buf<=matrix_b; k<=0; state<=CLEAR; end
                 CLEAR: begin k<=0; state<=COMPUTE; end
+                // go through k = 0..N-1, adding one product to every total each clock
                 COMPUTE: if(k==N-1) state<=STORE; else k<=k+1'b1;
+                // copy the answers out and tell the caller we are done
                 STORE: begin matrix_c<=results; done<=1; state<=IDLE; end
                 default: state<=IDLE;
             endcase

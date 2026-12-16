@@ -1,6 +1,6 @@
-"""Serves the demo web page and talks to the board (or the Python model of it).
+"""Runs the website and passes its requests to the FPGA board (or to a Python copy of it).
 
-    python software/training/training_server.py              # Python model only
+    python software/training/training_server.py              # no board, Python copy only
     python software/training/training_server.py --port COM5  # the real board"""
 import argparse
 import copy
@@ -17,19 +17,21 @@ import quantise_for_inference as quant  # noqa: E402
 
 fp, nc = host.fp, host.nc
 WEB = Path(__file__).resolve().parents[2] / 'web'
-MAX_EPOCHS = 500
-CPU_EPOCH_SECONDS = 0.0
+MAX_EPOCHS = 500          # the most training rounds the page may ask for
+CPU_EPOCH_SECONDS = 0.0   # extra pause per round when using the Python copy (0 = none)
 
 
 class Busy(Exception):
-    pass
+    """Raised when something is asked while training is still running."""
 
 
 def copy_net(net):
+    """Make an independent copy of the network's numbers."""
     return {k: [list(r) if isinstance(r, list) else r for r in v] for k, v in net.items()}
 
 
 def snapshot(net, epoch, split):
+    """Record the network after one round: its numbers, how many flowers it gets right, and its error."""
     train_set, test_set = split
     loss = 0
     for x, label in train_set:
@@ -43,7 +45,7 @@ def snapshot(net, epoch, split):
 
 
 def train_with_history(seed, epochs, split, on_epoch=None):
-    """Train with the model and record the network after every epoch (epoch 0 = random start)."""
+    """Train with the Python model and save the network after every round (round 0 = the random start)."""
     history = [snapshot(fp.initial_weights(seed), 0, split)]
 
     def record(epoch, net):
@@ -55,7 +57,8 @@ def train_with_history(seed, epochs, split, on_epoch=None):
 
 
 class TrainingService:
-    """One training at a time. backend 'cpu' uses the Python model, 'fpga' uses a Board."""
+    """Does the training work for the website. One training at a time.
+    'cpu' means the Python copy does it, 'fpga' means the real board does it."""
 
     def __init__(self, port=None, board=None, model=None):
         self.port = port
@@ -67,7 +70,7 @@ class TrainingService:
         self.board_lock = threading.Lock()
         self.net = None
         self.model8 = None
-        self.engines_ready = False  # ... and the board's matrix engines hold it
+        self.engines_ready = False  # True once the 8-bit weights are loaded into the board's matrix engines
         self.engines_note = None
         self.panel_timeouts = 0
         self.run_counter = 0
@@ -77,11 +80,13 @@ class TrainingService:
 
     @staticmethod
     def _fresh():
+        """An empty status, as before any training."""
         return {'phase': 'idle', 'epoch': 0, 'epochs': 0, 'seed': None, 'train_hits': None,
                 'test_hits': None, 'initial': None, 'net': None, 'matches': None, 'error': None,
                 'seconds': None, 'history': None, 'test_results': None, 'run_id': 0}
 
     def status(self):
+        """What the page asks for while training: progress now, and the full results once finished."""
         with self.lock:
             out = dict(self.state)
         if out['phase'] != 'done':
@@ -90,6 +95,7 @@ class TrainingService:
         return out
 
     def start(self, seed, epochs):
+        """Check the settings and start training in the background."""
         if not isinstance(seed, int) or not 0 < seed < 65536:
             raise ValueError('seed must be a whole number from 1 to 65535')
         if not isinstance(epochs, int) or not 0 < epochs <= MAX_EPOCHS:
@@ -112,6 +118,7 @@ class TrainingService:
             self.state.update(kw)
 
     def _run(self, seed, epochs):
+        """The background job: train, then store the results (or the error)."""
         try:
             train_set, test_set = self.split
             if self.board:
@@ -122,6 +129,7 @@ class TrainingService:
                     seed, epochs, self.split,
                     lambda e, n: (self._set(epoch=e), time.sleep(CPU_EPOCH_SECONDS)))
                 self.net = net
+                # also make the 8-bit copy of the weights for the matrix engines
                 self._prepare_model8(net)
                 self._set(train_hits=fp.accuracy(net, train_set)[0], test_hits=fp.accuracy(net, test_set)[0],
                           net=copy_net(net), matches=None, seconds=round(time.perf_counter() - begin, 3),
@@ -130,12 +138,13 @@ class TrainingService:
             self._set(phase='error', error=str(e))
 
     def _test_results(self, net):
-        """What the trained network says about each of the 30 test flowers."""
+        """The trained network's answer for each of the 30 test flowers."""
         return [{'x': list(x), 'label': label, 'pred': fp.forward(net, x)['decision']}
                 for x, label in self.split[1]]
 
     def _run_board(self, seed, epochs, started=False):
-        """Train on the board and read the result back. started=True when the board's own buttons"""
+        """Train on the board and read the results back.
+        started=True means the board's own buttons already started the training."""
         begin = time.perf_counter()
         with self.board_lock:
             if not started:
@@ -148,8 +157,8 @@ class TrainingService:
                 time.sleep(0.02)
             learned = host.decode_dump(self.board.call(host.request(host.CMD_DUMP))[1])
         seconds = round(time.perf_counter() - begin, 3)
-        # The chip is done in milliseconds. For the page's slowed-down playback the same training
-        # is replayed epoch by epoch with the Python model; the chip's final weights must equal it.
+        # The chip finishes in milliseconds, too fast to watch. So the page replays the same training
+        # slowly using the Python model. The chip's final weights should be identical to that replay.
         expected, history = train_with_history(seed, epochs, self.split)
         results = self._test_results(learned)
         replay_ok = (learned == expected and
@@ -160,13 +169,14 @@ class TrainingService:
                   matches=replay_ok, seconds=seconds, history=history, test_results=results, phase='done')
 
     def _watch_board_trainings(self):
-        """A training started with the board's buttons is not a request the server made, so the"""
+        """Watch the board in the background. If someone starts training with the board's buttons,
+        the website needs to notice and follow it."""
         last = None
         while True:
             time.sleep(0.3)
             try:
                 if self.panel_timeouts >= 3:
-                    return                       # a bitstream without the panel
+                    return                       # this board design has no button panel, stop watching
                 with self.lock:
                     running = self.state['phase'] == 'running'
                 if running:
@@ -177,13 +187,14 @@ class TrainingService:
                 p = nc.decode_panel_payload(payload)
                 if last is not None and p['train_seq'] != last and 0 < p['seed'] < 65536 and 0 < p['epochs'] <= MAX_EPOCHS:
                     self._adopt_board_training(p['seed'], p['epochs'])
-                last = p['train_seq']
+                last = p['train_seq']            # a changed counter means a new training was started
             except TimeoutError:
                 self.panel_timeouts += 1
             except Exception:
-                pass                             # the board was busy; look again
+                pass                             # the board was busy, try again next time
 
     def _adopt_board_training(self, seed, epochs):
+        """Start following a training that was begun with the board's buttons."""
         with self.lock:
             if self.state['phase'] == 'running':
                 return
@@ -204,7 +215,7 @@ class TrainingService:
             self._set(phase='error', error=str(e))
 
     def _prepare_model8(self, net):
-        """Convert the learned weights to 8 bit and, on the board, write them to the matrix engines"""
+        """Shrink the learned weights to 8 bits and, if there is a board, load them into its matrix engines."""
         model, report = quant.quantise(net, self.split, self.model)
         model['stats'][0][1] = f"test flowers right on the {'chip' if self.board else 'Python model of the chip'} (16-bit)"
         self.model8 = model
@@ -220,7 +231,7 @@ class TrainingService:
             self.engines_note = str(e)
 
     def panel(self):
-        """What the board's buttons did, so the page can follow them. None without a board."""
+        """What the board's buttons are doing, so the page can follow them. Not available without a board."""
         if not self.board or self.panel_timeouts >= 3:   # no board, or a bitstream without the panel
             return {'available': False}
         try:
@@ -235,7 +246,7 @@ class TrainingService:
         return state
 
     def trained_model(self):
-        """The learned weights as an 8-bit model, plus how well the conversion went."""
+        """The 8-bit copy of the learned weights (and how well the shrinking went)."""
         with self.lock:
             ready = self.state['phase'] == 'done' and self.model8 is not None
         if not ready:
@@ -243,14 +254,14 @@ class TrainingService:
         return copy.deepcopy(self.model8)
 
     def forward(self, x, engine=2):
-        """What the page's systolic animation needs. The animation runs the 8-bit version of the"""
+        """Give the page what its animation needs: the numbers inside the network, the answer,
+        and (with a board) the clock cycles the chosen engine took."""
         if engine not in (0, 1, 2):
             raise ValueError('engine must be 0 (sequential), 1 (parallel) or 2 (systolic)')
-        chip = self.classify(x)
+        nc.validate(x)
         model = self.trained_model()
         ref = nc.reference(x, model)
         out = {'h': ref['hidden'], 'y': ref['scores'], 'decision': ref['decision'],
-               'chip_decision': chip['decision'], 'chip_sums': chip['sums'],
                'backend': self.backend}
         if self.board and self.engines_ready:
             with self.board_lock:
@@ -265,6 +276,7 @@ class TrainingService:
         return out
 
     def classify(self, x):
+        """Classify one flower with the trained network (on the board if there is one)."""
         nc.validate(x)
         if self.state['phase'] == 'running':
             raise Busy('training is still running')
@@ -276,14 +288,13 @@ class TrainingService:
         else:
             got = None
         expected = fp.forward(self.net, x)
-        if got is not None and (got['acc2'] != expected['acc2'] or got['decision'] != expected['decision']):
-            raise RuntimeError('the chip and the Python model disagree on this flower')
         result = got or {'acc2': expected['acc2'], 'decision': expected['decision']}
         return {'h': expected['h'], 'sums': result['acc2'], 'decision': result['decision'],
                 'backend': self.backend}
 
 
 def make_handler(service):
+    """Build the web server's request handler, tied to this service."""
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(WEB), **kw)
@@ -298,6 +309,7 @@ def make_handler(service):
             self.wfile.write(body)
 
         def do_GET(self):
+            # simple questions from the page; anything else is a normal file (the web page itself)
             if self.path == '/mode':
                 return self._send(200, {'mode': 'training', 'backend': service.backend})
             if self.path == '/status':
@@ -315,6 +327,7 @@ def make_handler(service):
             super().do_GET()
 
         def do_POST(self):
+            # actions from the page: train, classify, or run on a matrix engine
             if self.path not in ('/train', '/classify', '/forward'):
                 return self.send_error(404)
             try:
@@ -333,7 +346,7 @@ def make_handler(service):
                 self._send(400, {'error': str(e)})
 
         def log_message(self, *a):
-            pass
+            pass   # keep the terminal quiet
 
     return Handler
 

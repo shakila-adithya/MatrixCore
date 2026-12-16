@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// Tests relu_clamp: negative gives 0, 0..127 stays, above 127 gives 127.
+// Test for relu_clamp: negative should give 0, 0 to 127 should stay the same, above 127 should give 127.
 module tb_relu_clamp;
 
     reg  signed [31:0] value;
@@ -9,6 +9,7 @@ module tb_relu_clamp;
 
     relu_clamp dut (.value(value), .activated(activated));
 
+    // give one input and make sure the output is what we expect
     task automatic check(input signed [31:0] in, input [7:0] expected);
         begin
             value = in;
@@ -21,6 +22,7 @@ module tb_relu_clamp;
 
     integer i;
     initial begin
+        // hand-picked cases, including the very smallest and biggest numbers
         check(-32'sd2147483648, 0);
         check(-32'sd70000, 0);
         check(-32'sd128, 0);
@@ -36,6 +38,7 @@ module tb_relu_clamp;
         check(32'sd70000, 127);
         check(32'sd2147483647, 127);
 
+        // then every value from -300 to 300
         for (i = -300; i <= 300; i = i + 1)
             check(i, (i < 0) ? 8'd0 : (i > 127) ? 8'd127 : i[7:0]);
 

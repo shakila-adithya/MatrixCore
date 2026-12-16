@@ -1,13 +1,15 @@
-// The animated systolic view: shows the network running on the matrix engine, stage by stage.
-// Weights come from model.js (or from the chip after training).
+// The animation page: draws the network and shows a flower going through it, step by step,
+// the way the chosen matrix engine would work it out. The weights come from model.js (or from the chip after training).
 (() => {
   let cancelPrevious = null;
+  // boot sets everything up for one network M. It is run again after training with the new weights.
   function boot(M, options = {}) {
   if (cancelPrevious) cancelPrevious();
   const INPUTS = M.features.map(f => f.name);
   const HIDDEN = M.hidden_names;
   const CLASSES = M.classes;
   const SHIFT = M.layer1.shift;
+  // the matrix engines work on 4x4 tables, so smaller tables are padded with zeros
   const pad4 = rows => [...rows, ...Array(4 - rows.length).fill([0, 0, 0, 0])];
   const W1 = pad4(M.layer1.weights);
   const W2 = pad4(M.layer2.weights);
@@ -15,10 +17,12 @@
   const B2 = M.layer2.bias;
   const weights = [W1, W2];
 
+  // helper maths: keep a number in a range, turn cm into the network's whole numbers, and so on
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   // Same arithmetic as quantize_features in software/inference/run_inference.py.
   const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
 
+  // the current flower: measurements in cm, and the same as whole numbers for the network
   let raw = (options.raw || M.examples[1].features).slice();     // measurements in cm
   let x = raw.map((v, i) => quantise(v, M.features[i])); // int8 inputs of the network
 
@@ -29,9 +33,9 @@
   const minus = n => (n < 0 ? `−${-n}` : `${n}`);
   const nameOf = (L, j) => (L === 0 ? HIDDEN[j] : CLASSES[j]);
 
-  // ---- Diagram -----------------------------------------------------------
+  // ---- Diagram: the circles and lines of the network ---------------------
   const NS = "http://www.w3.org/2000/svg";
-  const COL_X = [150, 380, 590];
+  const COL_X = [150, 380, 590];   // where the three columns sit
   const yRow = i => 70 + i * 90;
   const yOut = i => 115 + i * 100;
   const pos = [
@@ -53,6 +57,7 @@
   ["Measurements", "Hidden layer", "Species"].forEach((t, c) =>
     label(t, { x: COL_X[c], y: 26, "text-anchor": "middle", class: "colLabel" }));
 
+  // one line for every weight: green for positive, another colour for negative, thicker for bigger
   const lineGroup = el("g");
   const links = [[], []]; // links[layer][to][from]
   for (let L = 0; L < 2; L++) {
@@ -70,8 +75,10 @@
     });
   }
 
+  // the small dots that travel along the lines
   const pulseGroup = el("g");
 
+  // one circle for every number in the network
   const nodes = pos.map(col => col.map(([cx, cy]) => {
     const g = el("g");
     el("circle", { cx, cy, r: 24, fill: "var(--paper)", stroke: "var(--ink)", "stroke-width": 1 }, g);
@@ -86,8 +93,9 @@
   pos[1].forEach(([cx, cy], i) => label(HIDDEN[i], { x: cx, y: cy + 40, "text-anchor": "middle", class: "tag" }));
   const outTags = pos[2].map(([cx, cy], i) => label(CLASSES[i], { x: cx + 38, y: cy, class: "tag" }));
 
-  // How big a value must be to fill a node completely. Raw sums are large, the rest is small.
+  // How big a value must be to fill a circle completely (the raw sums are much bigger than the rest).
   const SCALE = { input: 100, acc1: 4000, hidden: 64, acc2: 8000, score: 4000 };
+  // write a number inside a circle and shade it by how big it is
   function showNode(c, i, value, scale, visible = true) {
     const n = nodes[c][i];
     if (!visible) { n.txt.textContent = ""; n.fill.setAttribute("fill-opacity", 0); return; }
@@ -99,6 +107,7 @@
     n.fill.setAttribute("fill-opacity", Math.min(0.85, Math.abs(v) / scale * 0.85));
   }
 
+  // back to the start picture: only the input numbers are shown
   function resetView() {
     x.forEach((v, i) => showNode(0, i, v, SCALE.input));
     nodes[1].forEach((_, i) => showNode(1, i, 0, 1, false));
@@ -113,19 +122,19 @@
   const $ = id => document.getElementById(id);
   const say = t => { const e = $("say"); e.classList.remove("scores"); e.textContent = t; };
   // The final stage: one bar per species, the winner highlighted.
-  function sayScores(vals, win, chip) {
+  function sayScores(vals, win) {
     const e = $("say");
     e.classList.add("scores");
     const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(1, hi - lo);
     e.innerHTML = `<span class="lead">Add each bias to get the scores</span>` +
       vals.map((v, j) => `<span class="score${j === win ? " win" : ""}"><b>${CLASSES[j]}</b>` +
         `<i><u style="width:${(8 + 92 * (v - lo) / span).toFixed(1)}%"></u></i><em>${minus(v)}</em></span>`).join("") +
-      `<span class="verdict">Highest score wins: <b>${CLASSES[win]}</b>` +
-      (chip === null ? "" : ` <small>· the chip's own answer: ${CLASSES[chip]}</small>`) + `</span>`;
+      `<span class="verdict">Highest score wins: <b>${CLASSES[win]}</b></span>`;
   }
   const title = t => { $("layerTitle").textContent = t; };
   const note = t => { $("note").textContent = t; };
 
+  // highlight the current step in the list on the side
   function markStep(active) {
     [...$("steps").children].forEach((li, i) => {
       li.className = i < active ? "done" : i === active ? "active" : "";
@@ -139,7 +148,7 @@
     return d;
   }
 
-  // Draws  weights × vector = result.  res[i] may be null (not computed yet).
+  // Draws the sum on screen as: weights table × input list = result list. A result may be empty (not worked out yet).
   function drawEquation({ W, v, res, row = -1, padRows = [], names }) {
     const isOn = r => (Array.isArray(row) ? row.includes(r) : r === row);
     $("capW").textContent = names.w;
@@ -169,13 +178,14 @@
   const NAMES2S = { w: "Layer 2 weights", x: "Neurons", z: "Scores" };
   const EMPTY = [null, null, null, null];
 
-  // ---- Timing helpers (pausable, cancellable) -----------------------------
+  // ---- Timing helpers: smooth animations that can be paused or stopped ----
   let runId = 0;
   let paused = false;
   const speed = () => parseFloat($("speed").value);
   const ease = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
   class Cancelled extends Error {}
 
+  // runs fn many times as t goes from 0 to 1 over ms milliseconds (this is what makes things move smoothly)
   function tween(ms, fn, id, linear = false) {
     ms = ms / speed();
     return new Promise((resolve, reject) => {
@@ -193,13 +203,15 @@
   }
   const wait = (ms, id) => tween(ms, () => {}, id);
 
-  // ---- Stages ------------------------------------------------------------
+  // ---- Stages: the four steps of the animation ----------------------------
+  // values worked out by each step, kept for the next one
   let acc1 = [];    // layer 1 sums
   let hid = [];     // after bias and shift, before ReLU
   let acc2 = [];    // layer 2 sums
   let scores = [];  // layer 2 sums plus bias
   let decision = 0;
 
+  // a dot that moves from one circle to another
   function pulse(from, to, color) {
     const c = el("circle", { r: 4, fill: color, cx: from[0], cy: from[1] }, pulseGroup);
     return t => {
@@ -210,7 +222,7 @@
   }
 
   // ---- The three matrix engines, as animations ---------------------------
-  // Cycle counts are for one 4x4 multiply, measured in simulation.
+  // The clock cycles are for one 4x4 multiply, measured in simulation.
   const ENGINES = {
     sequential: {
       cycles: 96,
@@ -231,6 +243,7 @@
   const setLinks = (L, j, opacity) => links[L][j].forEach(l => l.setAttribute("opacity", opacity));
   const pulseColor = w => (w >= 0 ? "var(--pos)" : "var(--neg)");
 
+  // Animates one layer: multiplies the weights by the inputs, in the style of the chosen engine.
   async function multiplyLayer(L, input, id) {
     const W = weights[L];
     const names = L === 0 ? NAMES1 : NAMES2;
@@ -269,7 +282,7 @@
       rows.forEach(j => { setLinks(L, j, 0.22); res[j] = totals[j]; });
       draw(-1);
     } else {
-      // systolic: values enter staggered, running sums build up diagonally
+      // systolic: numbers enter one after another in a wave, and each cell keeps its own running total
       const STEP = 140, TRAVEL = 450;
       const total = TRAVEL + (4 - 1 + n - 1) * STEP;
       say(`Values enter in a staggered wave.\nEach cell keeps a running sum.`);
@@ -329,7 +342,7 @@
     async id => {
       markStep(3);
       title("Result: the species");
-      sayScores(scores, decision, chipAnswer);
+      sayScores(scores, decision);
       note(`Biases: ${B2.map(minus).join(", ")}. Change the measurements below, then press Play to run it again.`);
       drawEquation({ W: W2, v: hid.map(relu), res: [...scores, 0], padRows: [3], row: decision, names: NAMES2S });
       await tween(600, t => scores.forEach((s, j) => showNode(2, j, acc2[j] + (s - acc2[j]) * t, SCALE.score)), id);
@@ -340,7 +353,7 @@
     },
   ];
 
-  // ---- Controller --------------------------------------------------------
+  // ---- Controller: Play, Next step and Reset ---------------------------------
   let stage = 0;
   let busy = false;
 
@@ -349,9 +362,9 @@
     $("step").disabled = busy;
   }
 
+  // runs the steps one after another (all of them, or just the next one)
   async function runStages(untilEnd) {
-    // The chip is asked only when a run starts (Play), never because a slider, the engine or the
-    // board's buttons moved: moving things must not make the board compute.
+    // The board is asked only when Play starts, not when a slider moves, so moving things never makes the board work.
     if (stage === 0) checkBackend();
     const id = ++runId;
     busy = true; paused = false; setButtons();
@@ -369,8 +382,8 @@
     busy = false; setButtons();
   }
 
+  // go back to the beginning and cancel any animation that is running
   function reset() {
-    chipAnswer = null;
     runId++; busy = false; paused = false; stage = 0;
     resetView();
     markStep(-1);
@@ -393,9 +406,8 @@
   };
   $("reset").onclick = reset;
 
-  // ---- Optional check against the Python server (CPU or FPGA) ------------
+  // ---- Ask the Python server (CPU or FPGA) for its answer and show whether it matches ----
   let checkId = 0;
-  let chipAnswer = null;
   const ENGINE_NUMBER = { sequential: 0, parallel: 1, systolic: 2 };   // as the board numbers them
   async function checkBackend() {
     const mine = ++checkId;
@@ -413,15 +425,6 @@
       const where = d.backend === "fpga" ? "FPGA (full network)" : "CPU";
       badge.textContent = `computed on ${where} · ${same ? "matches" : "MISMATCH"}`;
       badge.className = "badge " + (same ? "ok" : "bad");
-      if (d.chip_decision !== undefined) {
-        // The animation runs the 8-bit weights; the chip answered with its 16-bit ones.
-        chipAnswer = d.chip_decision;
-        const agree = d.chip_decision === d.decision;
-        badge.textContent = d.backend === "fpga" ? "Running on the FPGA board" : "Running on the CPU";
-        badge.title = agree ? "The chip's answer agrees with the animation."
-          : `The chip says ${CLASSES[d.chip_decision]}, the 8-bit animation says ${CLASSES[d.decision]}.`;
-        badge.className = "badge " + (agree && same ? "ok" : "bad");
-      }
       if (d.cycles !== undefined) {
         $("cycles").textContent = `${d.cycles} clock cycles, counted on the board`;
         $("cycles").title = `Whole run, start to answer. Layer 1: ${d.cycles_l1}, layer 2: ${d.cycles_l2} (one 4×4 product takes ${ENGINES[engineMode].cycles}, plus 2 clocks of start and done per layer).`;
@@ -433,7 +436,7 @@
     }
   }
 
-  // ---- Engine switch -----------------------------------------------------
+  // ---- The buttons that switch between the three engines ------------------
   const engineButtons = [...document.querySelectorAll("#engineSeg button")];
   function setEngine(mode) {
     engineMode = mode;
@@ -451,6 +454,7 @@
   const sliders = [];
   const valueLabels = [];
 
+  // a slider moved: recalculate the whole numbers and start again
   function changed() {
     x = raw.map((v, i) => quantise(v, M.features[i]));
     reset();
@@ -490,7 +494,7 @@
 
   const acc = M.accuracy;
   const pct = v => `${(v * 100).toFixed(1)}%`;
-  // A model made by the training server brings its own chips (see loader.js).
+  // The small facts on the page. A network from the training server brings its own (see loader.js).
   (M.stats || [
     [`${M.accuracy.test_size * 5}`, "flowers in the data set"],
     [pct(acc.int8_test), `correct on ${acc.test_size} unseen flowers`],
@@ -502,6 +506,7 @@
   });
 
   reset();
+  // the board's buttons can also change the flower, the engine, or press play (panel.js sends these events)
   const ENGINE_NAMES = ["sequential", "parallel", "systolic"];
   const boardListeners = {
     "board-flower": e => {
@@ -527,6 +532,7 @@
   }
   if (known && ENGINE_NAMES[known.engine] && ENGINE_NAMES[known.engine] !== engineMode) setEngine(ENGINE_NAMES[known.engine]);
 
+  // when boot runs again (after training), stop everything from this run first
   cancelPrevious = () => {
     runId++; clearTimeout(rerun); checkId++;
     Object.entries(boardListeners).forEach(([name, fn]) => window.removeEventListener(name, fn));

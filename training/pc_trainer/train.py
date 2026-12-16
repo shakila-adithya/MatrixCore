@@ -1,4 +1,4 @@
-"""Trains the iris network on the PC (plain Python), converts it to int8 and writes software/inference/nn_model.json.
+"""Trains the flower network on the PC (plain Python), shrinks it to 8-bit numbers and saves it to software/inference/nn_model.json.
 Run scripts/generate/generate_nn_artifacts.py afterwards."""
 import csv
 import json
@@ -10,20 +10,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / 'software' / 'inference'))
-import run_inference as nc  # noqa: E402  the integer reference model
+import run_inference as nc  # noqa: E402  the Python copy of the chip's maths
 
 DATA_FILE = ROOT / 'training' / 'pc_trainer' / 'iris.csv'
 MODEL_FILE = ROOT / 'software' / 'inference' / 'nn_model.json'
 
 SEED = 7
-TEST_PER_CLASS = 10          # 30 of the 150 flowers are kept for testing
-RESTARTS = 4                 # training runs per model, best training loss wins
-EPOCHS = 400
-BATCH = 16
-LEARNING_RATE = 0.05
-MOMENTUM = 0.9
-WEIGHT_DECAY = 1e-3
-INPUT_SCALE = 32             # standardised value 1.0 becomes the integer 32
+TEST_PER_CLASS = 10          # 30 of the 150 flowers are kept aside for testing
+RESTARTS = 4                 # train a few times and keep the best one
+EPOCHS = 400                 # rounds of training
+BATCH = 16                   # flowers looked at before each adjustment
+LEARNING_RATE = 0.05         # how big each adjustment is
+MOMENTUM = 0.9               # keeps the adjustments moving in a steady direction
+WEIGHT_DECAY = 1e-3          # slightly pulls weights toward 0 to avoid extreme values
+INPUT_SCALE = 32             # a standard value of 1.0 becomes the whole number 32
 
 FEATURES = [
     ('Sepal length', 'cm'),
@@ -35,6 +35,7 @@ FEATURES = [
 
 # ---------------------------------------------------------------- data
 def load_data():
+    """Read the flowers from iris.csv: the measurements, the species number and the species names."""
     with open(DATA_FILE, encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     classes = sorted({r['species'] for r in rows})
@@ -56,6 +57,7 @@ def stratified_folds(y, classes, folds, seed):
 
 
 def standardise_stats(x_train):
+    # the average and spread of each measurement, used to put them on the same scale
     cols = list(zip(*x_train))
     mean = [statistics.fmean(c) for c in cols]
     std = [statistics.pstdev(c) for c in cols]
@@ -64,6 +66,7 @@ def standardise_stats(x_train):
 
 # ---------------------------------------------------------------- float training
 def softmax(a):
+    # turns the three scores into probabilities that add up to 1
     m = max(a)
     e = [math.exp(v - m) for v in a]
     s = sum(e)
@@ -71,6 +74,7 @@ def softmax(a):
 
 
 def forward_float(net, z):
+    # run one flower through the network (normal decimal numbers)
     w1, b1, w2, b2 = net
     a1 = [sum(w * v for w, v in zip(row, z)) + b for row, b in zip(w1, b1)]
     h = [max(0.0, v) for v in a1]
@@ -79,6 +83,7 @@ def forward_float(net, z):
 
 
 def train_float(z_train, y_train, seed):
+    # train the network: show the flowers in small batches and adjust the weights each time
     rng = random.Random(seed)
     n_in, n_hid, n_out = 4, 4, 3
     w1 = [[rng.gauss(0, math.sqrt(2 / n_in)) for _ in range(n_in)] for _ in range(n_hid)]
@@ -128,6 +133,7 @@ def train_float(z_train, y_train, seed):
 
 
 def loss_float(net, z_set, y_set):
+    # the average error of the network (lower is better)
     total = 0.0
     for z, t in zip(z_set, y_set):
         total -= math.log(max(softmax(forward_float(net, z)[2])[t], 1e-12))
@@ -135,6 +141,7 @@ def loss_float(net, z_set, y_set):
 
 
 def best_of_restarts(z_train, y_train, base_seed):
+    # train several times from different random starts and keep the one with the lowest error
     best = None
     for r in range(RESTARTS):
         net = train_float(z_train, y_train, base_seed * 100 + r)
@@ -145,6 +152,7 @@ def best_of_restarts(z_train, y_train, base_seed):
 
 
 def accuracy_float(net, z_set, y_set):
+    # the share of flowers the network gets right
     hits = sum(1 for z, t in zip(z_set, y_set)
                if max(range(3), key=lambda o: forward_float(net, z)[2][o]) == t)
     return hits / len(y_set)
@@ -152,7 +160,7 @@ def accuracy_float(net, z_set, y_set):
 
 # ---------------------------------------------------------------- quantisation
 def quantise(net, mean, std, x_train):
-    """Float network -> integer model (the dict nc.reference() expects)."""
+    """Turn the decimal network into whole numbers (8-bit) that the chip can use."""
     w1, b1, w2, b2 = net
     s1 = 127.0 / max(abs(v) for row in w1 for v in row)
     w1q = [[round(v * s1) for v in row] for row in w1]
@@ -164,7 +172,7 @@ def quantise(net, mean, std, x_train):
         'layer1': {'weights': w1q, 'bias': b1q, 'shift': 0},
         'layer2': {'weights': [[0] * 4] * 3, 'bias': [0] * 3},
     }
-    # Smallest shift that keeps every hidden value within 0..127 on the training data.
+    # find the smallest shift that keeps every middle value within 0..127 on the training flowers
     peak = 1
     for raw in x_train:
         xq = nc.quantize_features(raw, model)
@@ -183,6 +191,7 @@ def quantise(net, mean, std, x_train):
 
 
 def accuracy_int(model, x_set, y_set):
+    # the share of flowers the 8-bit network gets right
     hits = 0
     for raw, t in zip(x_set, y_set):
         if nc.reference(nc.quantize_features(raw, model), model)['decision'] == t:
@@ -191,7 +200,7 @@ def accuracy_int(model, x_set, y_set):
 
 
 def fit(x, y, train_idx, seed):
-    """Standardise, train and quantise using only the given training rows."""
+    """Scale the data, train, and shrink to 8 bits, using only the given training flowers."""
     x_train = [x[i] for i in train_idx]
     y_train = [y[i] for i in train_idx]
     mean, std = standardise_stats(x_train)
@@ -201,6 +210,7 @@ def fit(x, y, train_idx, seed):
 
 
 def evaluate(x, y, net, mean, std, model, idx):
+    # accuracy of the decimal network and of the 8-bit network on the chosen flowers
     z = [[(v - mean[k]) / std[k] for k, v in enumerate(x[i])] for i in idx]
     return (accuracy_float(net, z, [y[i] for i in idx]),
             accuracy_int(model, [x[i] for i in idx], [y[i] for i in idx]))
@@ -211,7 +221,7 @@ def main():
     x, y, classes = load_data()
     folds = stratified_folds(y, classes, 5, SEED)
 
-    # Hold-out split: one fold of 30 flowers is the test set (10 per species).
+    # keep 30 flowers (10 per species) aside as the test set
     test_idx = sorted(folds[0])
     train_idx = sorted(i for f in folds[1:] for i in f)
     print(f'Training on {len(train_idx)} flowers, testing on {len(test_idx)}.')
@@ -222,7 +232,7 @@ def main():
     print(f'Float  accuracy: train {f_train:.1%}  test {f_test:.1%}')
     print(f'Int8   accuracy: train {i_train:.1%}  test {i_test:.1%}')
 
-    # Confusion matrix of the integer model on the test flowers.
+    # table of right and wrong answers on the test flowers
     conf = [[0] * 3 for _ in range(3)]
     for i in test_idx:
         got = nc.reference(nc.quantize_features(x[i], model), model)['decision']
@@ -231,7 +241,7 @@ def main():
     for c, row in zip(classes, conf):
         print(f'  {c:11s}', row)
 
-    # 5-fold cross-validation: a steadier number than one 30-flower test set.
+    # repeat with 5 different test sets and average, which is a more reliable score than one test set
     cv_float, cv_int = [], []
     for k in range(5):
         te = sorted(folds[k])
@@ -243,7 +253,7 @@ def main():
     print(f'5-fold cross-validation: float {statistics.fmean(cv_float):.1%}, '
           f'int8 {statistics.fmean(cv_int):.1%}')
 
-    # Final model: describe it and add presets for the web page.
+    # add the extra details the web page needs (names, ranges, example flowers) and save
     ranges = list(zip(*x))
     features = []
     for i, (name, unit) in enumerate(FEATURES):

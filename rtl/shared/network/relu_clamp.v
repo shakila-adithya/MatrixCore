@@ -1,13 +1,13 @@
 `timescale 1ns/1ps
 
-// ReLU and clamp: a negative value becomes 0, anything above 127 becomes 127, so the result fits in 8 bits.
+// Squeezes a big number into 8 bits: negative becomes 0, big becomes 127.
 module relu_clamp (
     input  wire signed [31:0] value,
     output wire        [7:0]  activated
 );
 
-    assign activated = value[31]          ? 8'd0   :
-                       (value > 32'sd127) ? 8'd127 :
-                                            value[7:0];
+    assign activated = value[31]          ? 8'd0   :   // top bit is 1 = negative, so output 0
+                       (value > 32'sd127) ? 8'd127 :   // too big for 8 bits, so cap at 127
+                                            value[7:0]; // otherwise keep it as it is
 
 endmodule

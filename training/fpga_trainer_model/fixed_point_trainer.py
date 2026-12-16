@@ -1,5 +1,5 @@
-"""Integer-only Python model of the trainer inside the FPGA. It does the same steps in the same order,
-so the Verilog can be checked against it bit for bit."""
+"""A Python copy of the trainer inside the FPGA. It uses only whole numbers and does the same steps
+in the same order, so the chip's results can be checked against it exactly."""
 import sys
 from pathlib import Path
 
@@ -9,25 +9,25 @@ sys.path.insert(0, str(ROOT / 'training' / 'pc_trainer'))
 import run_inference as nc
 import train as pc
 
-DEFAULT_SEED = 0xACE1        # LFSR start value, must not be 0
-DEFAULT_EPOCHS = 100
-LR_SHIFT = 7                 # learning rate = 2**-7
-TARGET = 32                  # 1.0 in the output scale
-SHUFFLE_SEED = 11            # fixed order of the training flowers
-W_MIN, W_MAX = -32768, 32767
+DEFAULT_SEED = 0xACE1        # starting number for the random generator (never 0)
+DEFAULT_EPOCHS = 100         # rounds of training
+LR_SHIFT = 7                 # how big each learning step is (smaller steps = slower, safer learning)
+TARGET = 32                  # the score the right species should get
+SHUFFLE_SEED = 11            # keeps the order of the training flowers the same every time
+W_MIN, W_MAX = -32768, 32767 # the range a weight must stay inside (16 bits)
 
-IN, HID, OUT = 4, 4, 3
+IN, HID, OUT = 4, 4, 3       # sizes: inputs, middle neurons, species
 
 
 # ------------------------------------------------------------------ random numbers
 def lfsr_step(state):
-    """One step of a 16-bit LFSR (taps 16, 14, 13, 11). State must not be 0."""
+    """One step of the random number maker (same as lfsr16.v). The number must not be 0."""
     bit = ((state >> 15) ^ (state >> 13) ^ (state >> 12) ^ (state >> 10)) & 1
     return ((state << 1) | bit) & 0xFFFF
 
 
 def lfsr_draw(state):
-    """16 steps, so the new state shares no bits with the old one."""
+    """Take 16 steps so the new number looks completely different from the old one."""
     for _ in range(16):
         state = lfsr_step(state)
     return state
@@ -35,23 +35,24 @@ def lfsr_draw(state):
 
 # ------------------------------------------------------------------ arithmetic helpers
 def round_shift(value, shift):
-    """Arithmetic right shift with rounding to nearest (ties up)."""
+    """Shift right (divide by 2^shift), rounding to the nearest number."""
     return fits(fits(value) + (1 << (shift - 1))) >> shift
 
 
 def fits(value):
-    """The hardware does its sums in 32 bits. This stops the model if a value would not fit,"""
+    """The chip works in 32 bits. This stops with an error if a number would be too big for that."""
     assert -2**31 <= value < 2**31, f'value {value} does not fit 32 bits'
     return value
 
 
 def saturate(value, lo=W_MIN, hi=W_MAX):
+    """Keep a number inside the allowed range (too big becomes the maximum, too small the minimum)."""
     return max(lo, min(hi, value))
 
 
 # ------------------------------------------------------------------ the network
 def initial_weights(seed):
-    """From scratch: each weight is the low byte of a fresh random number, minus 128"""
+    """Random starting weights: each is a fresh random byte minus 128, so it lies between -128 and 127."""
     state = seed
     w1, w2 = [], []
     for rows, count in ((w1, HID), (w2, OUT)):
@@ -65,8 +66,11 @@ def initial_weights(seed):
 
 
 def forward(net, x):
+    """Run one flower through the network and return all the numbers along the way (and the winner)."""
+    # layer 1: multiply and add, then ReLU and scale down
     acc1 = [fits(sum(w * v for w, v in zip(row, x)) + b) for row, b in zip(net['w1'], net['b1'])]
     h = [max(0, a >> 8) for a in acc1]
+    # layer 2: gives one score per species
     acc2 = [fits(sum(fits(w * v) for w, v in zip(row, h)) + b) for row, b in zip(net['w2'], net['b2'])]
     y = [a >> 8 for a in acc2]
     return {'acc1': acc1, 'h': h, 'acc2': acc2, 'y': y,
@@ -74,18 +78,21 @@ def forward(net, x):
 
 
 def train_step(net, x, label):
-    """One flower: forward, error, backward, update (in place)."""
+    """Learn from one flower: run it forward, measure the error, send it back, adjust the weights."""
     f = forward(net, x)
     h, y = f['h'], f['y']
+    # error = score minus what it should have been (TARGET for the right species, 0 for the others)
     e = [y[k] - (TARGET if k == label else 0) for k in range(OUT)]
     # error of each hidden neuron, with the OLD layer 2 weights; zero where ReLU was off
     dh = [(fits(sum(fits(net['w2'][k][j] * e[k]) for k in range(OUT))) >> 8) if h[j] > 0 else 0
           for j in range(HID)]
     s = LR_SHIFT + 2
+    # adjust layer 2 weights and biases
     for k in range(OUT):
         for j in range(HID):
             net['w2'][k][j] = saturate(net['w2'][k][j] - round_shift(fits(e[k] * h[j]), s))
         net['b2'][k] = fits(net['b2'][k] - round_shift(e[k] << 8, LR_SHIFT))
+    # adjust layer 1 weights and biases
     for j in range(HID):
         for i in range(IN):
             net['w1'][j][i] = saturate(net['w1'][j][i] - round_shift(fits(dh[j] * x[i]), s))
@@ -94,13 +101,14 @@ def train_step(net, x, label):
 
 
 def accuracy(net, flowers):
+    """How many flowers the network gets right, and out of how many."""
     hits = sum(forward(net, x)['decision'] == label for x, label in flowers)
     return hits, len(flowers)
 
 
 # ------------------------------------------------------------------ data
 def load_split(model=None):
-    """(train, test): lists of (int8 inputs, class). Same split as the PC trainer (fold 0 is"""
+    """Split the 150 flowers into training flowers and test flowers (the same split the PC trainer uses)."""
     import random
     m = model or nc.load_model()
     x, y, classes = pc.load_data()
@@ -114,7 +122,7 @@ def load_split(model=None):
 
 
 def train(seed=DEFAULT_SEED, epochs=DEFAULT_EPOCHS, split=None, on_epoch=None):
-    """Train from scratch. Returns the final network. on_epoch(epoch, net) is called after"""
+    """Train from random weights and return the final network. on_epoch (optional) is called after every round."""
     train_set, _ = split or load_split()
     net = initial_weights(seed)
     for epoch in range(1, epochs + 1):

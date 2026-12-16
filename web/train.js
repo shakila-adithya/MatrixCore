@@ -1,24 +1,25 @@
-// The training page: Train button, progress, results, and then classify with what the chip learned.
-// It asks the server (GET /mode) which backend it is talking to.
+// The training page: press Train, watch the chip learn, then classify flowers with what it learned.
+// It asks the server (GET /mode) whether it is talking to the real board or the Python copy.
 (() => {
   const M = NN_MODEL;
   const $ = id => document.getElementById(id);
-  const NEW_SAMPLE = [6.1, 2.8, 4.6, 1.4];   // same flower as NEW_SAMPLE in run_inference.py
+  const NEW_SAMPLE = [6.1, 2.8, 4.6, 1.4];   // the made-up demo flower (same as in run_inference.py)
   const INPUTS = M.features.map(f => f.name);
   const HIDDEN = M.hidden_names;
   const CLASSES = M.classes;
   const minus = n => (n < 0 ? `−${-n}` : `${n}`);
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  // Same arithmetic as quantize_features in software/inference/run_inference.py.
+  // turns cm into the network's whole numbers (same maths as quantize_features in run_inference.py)
   const quantise = (raw, f) => clampInt(Math.floor(((raw - f.mean) / f.std) * M.input_scale + 0.5), -128, 127);
 
-  // ---- modes --------------------------------------------------------------------------
+  // ---- the two views: A = classify (animation), B = training ----------------------------
   const intro = $("intro");
   const introA = intro.textContent;
   const introB = "A small neural network that the FPGA teaches itself. It starts from random weights and learns to tell three iris species apart from four measurements.";
   let info = null;
   let view = "A";
 
+  // show one view and hide the other
   function showView(v) {
     view = v;
     $("viewA").hidden = v !== "A";
@@ -31,8 +32,7 @@
     $("tabTrain").classList.toggle("sel", v === "B");
     $("tabClassify").classList.toggle("sel", v === "A");
   }
-  // The two steps: train, then classify with what was learned. Classify unlocks
-  // once the trained network is ready, and the user can switch freely in both directions.
+  // Two steps: train first, then classify. The Classify tab only unlocks once there is a trained network.
   function unlockClassify(on) {
     const b = $("tabClassify");
     b.disabled = !on;
@@ -40,7 +40,7 @@
     b.classList.toggle("ready", on);
   }
 
-  // ---- diagram ------------------------------------------------------------------------
+  // ---- diagram of the network (the same picture as in app.js, but for training) ---------
   const NS = "http://www.w3.org/2000/svg";
   const svg = $("netB");
   const COL_X = [150, 380, 590];
@@ -62,6 +62,7 @@
   ["Measurements", "Hidden layer", "Species"].forEach((t, c) =>
     label(t, { x: COL_X[c], y: 26, "text-anchor": "middle", class: "colLabel" }));
 
+  // one dashed line per weight (dashed means "no weight yet")
   const lineGroup = el("g");
   const links = [[], []];   // links[layer][to][from]
   for (let L = 0; L < 2; L++) {
@@ -85,6 +86,7 @@
   pos[1].forEach(([cx, cy], i) => label(HIDDEN[i], { x: cx, y: cy + 40, "text-anchor": "middle", class: "tag" }));
   const outTags = pos[2].map(([cx, cy], i) => label(CLASSES[i], { x: cx + 38, y: cy, class: "tag" }));
 
+  // write a number in a circle and shade it by its size (null clears it)
   function showNode(c, i, value, scale) {
     const n = nodes[c][i];
     if (value === null) { n.txt.textContent = ""; n.fill.setAttribute("fill-opacity", 0); return; }
@@ -96,7 +98,7 @@
     n.fill.setAttribute("fill-opacity", Math.min(0.85, Math.abs(v) / scale * 0.85));
   }
 
-  // Weights are int16 with 8 fraction bits. The line colour is the sign, the width the size.
+  // Line colour shows whether a weight is positive or negative, and thickness shows how big it is.
   let weightScale = 256;
   function drawLink(line, w) {
     line.setAttribute("stroke", w >= 0 ? "var(--pos)" : "var(--neg)");
@@ -104,10 +106,12 @@
     line.setAttribute("stroke-dasharray", "none");
     line.setAttribute("opacity", 0.55);
   }
+  // draw all the lines for a given set of weights
   function drawNetwork(net) {
     for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) drawLink(links[0][j][i], net.w1[j][i]);
     for (let k = 0; k < 3; k++) for (let j = 0; j < 4; j++) drawLink(links[1][k][j], net.w2[k][j]);
   }
+  // back to dashed lines, as before any training
   function drawBlank() {
     links.flat(2).forEach(l => {
       l.setAttribute("stroke", "var(--line)");
@@ -116,12 +120,15 @@
       l.setAttribute("opacity", 0.8);
     });
   }
+  // the biggest weight, so line thickness can be scaled to fit
   const maxWeight = net => Math.max(...net.w1.flat().map(Math.abs), ...net.w2.flat().map(Math.abs), 1);
+  // a network part-way between two others (t = 0 is the first, 1 is the second)
   const lerpNet = (a, b, t) => ({
     w1: a.w1.map((r, j) => r.map((w, i) => w + (b.w1[j][i] - w) * t)),
     w2: a.w2.map((r, k) => r.map((w, j) => w + (b.w2[k][j] - w) * t)),
   });
 
+  // smoothly change the drawing from one set of weights to another
   let morphId = 0;
   function morph(from, to, ms = 1400) {
     const id = ++morphId;
@@ -136,9 +143,9 @@
     requestAnimationFrame(frame);
   }
 
-  // ---- panel helpers ------------------------------------------------------------------
+  // ---- the text panel on the side ---------------------------------------------------
   const say = t => { const e = $("sayB"); e.classList.remove("scores"); e.textContent = t; };
-  // Result of one classification: a bar per species, the winner highlighted.
+  // Show the result of one classification: a bar for each species, with the winner highlighted.
   function sayScores(vals, win) {
     const e = $("sayB");
     e.classList.add("scores");
@@ -155,7 +162,7 @@
   }
   const pct = (a, b) => `${(100 * a / b).toFixed(1)}%<small>${a} of ${b}</small>`;
 
-  // ---- flower sliders -----------------------------------------------------------------
+  // ---- sliders to set the flower's measurements ---------------------------------------
   let raw = M.examples[1].features.slice();
   let x = raw.map((v, i) => quantise(v, M.features[i]));
   const sliders = [];
@@ -177,6 +184,7 @@
     $("inputsB").appendChild(lab);
   });
 
+  // put a flower's measurements on the sliders
   function setFlower(features) {
     raw = features.slice();
     raw.forEach((v, i) => { sliders[i].value = v; valueLabels[i](); });
@@ -190,7 +198,8 @@
     $("presetsB").appendChild(b);
   });
 
-  // ---- talking to the server ----------------------------------------------------------
+  // ---- talking to the server ------------------------------------------------------------
+  // send a request and return the answer (or throw an error with the server's message)
   async function api(path, body) {
     const r = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
     const d = await r.json();
@@ -198,8 +207,10 @@
     return d;
   }
 
+  // who is doing the work: the real board or the Python copy
   const backendName = () => (info && info.backend === "fpga" ? "FPGA" : "Python model of the chip");
-  let trained = false;
+  // things the page remembers
+  let trained = false;           // has training finished?
   let initialNet = null;
   let finalNet = null;
   let poll = null;
@@ -208,6 +219,7 @@
   let animModel = null;
   let switchTimer = null;
 
+  // after training, get the 8-bit network from the server and unlock the Classify tab
   async function prepareClassifyView() {
     clearTimeout(switchTimer);
     try {
@@ -219,6 +231,7 @@
       note(`Could not prepare the systolic view: ${e.message}`, true);
     }
   }
+  // switch to the animation view with the newly trained network
   function showClassify(autoplay = false, flower = null) {
     if (!animModel) return;
     clearTimeout(switchTimer);
@@ -246,6 +259,7 @@
     flowerChanged();
   });
 
+  // clear the middle and output circles
   function resetNodes() {
     nodes[1].forEach((_, i) => showNode(1, i, null, 1));
     nodes[2].forEach((_, i) => { showNode(2, i, null, 1); nodes[2][i].ring.setAttribute("opacity", 0); });
@@ -253,6 +267,7 @@
   }
   const showInputs = () => x.forEach((v, i) => showNode(0, i, v, 100));
 
+  // the flower changed: update the inputs, and cancel any answer that is still on its way
   function flowerChanged() {
     x = raw.map((v, i) => quantise(v, M.features[i]));
     showInputs();
@@ -262,6 +277,7 @@
     if (trained && animModel) showClassify();
   }
 
+  // ask the server to classify the current flower and show its answer
   async function classify() {
     const mine = ++classifyId;
     try {
@@ -281,7 +297,8 @@
     }
   }
 
-  // ---- training ----------------------------------------------------------------------
+  // ---- training settings ------------------------------------------------------------------
+  // read the seed (decimal or 0x hex) and check it is 1 to 65535
   function parseSeed() {
     const text = $("seed").value.trim();
     const v = /^0x/i.test(text) ? parseInt(text, 16) : /^\d+$/.test(text) ? parseInt(text, 10) : NaN;
@@ -289,6 +306,7 @@
     $("seed").classList.toggle("bad", !ok);
     return ok ? v : null;
   }
+  // read the number of rounds and check it is 1 to 500
   function parseEpochs() {
     const v = Number($("epochs").value);
     const ok = Number.isInteger(v) && v >= 1 && v <= 500;
@@ -302,10 +320,11 @@
     parseSeed();
   };
 
-  // ---- chart --------------------------------------------------------------------------
+  // ---- the progress chart (accuracy and error over the rounds) --------------------------
   const CH = { x0: 24, x1: 314, y0: 6, y1: 56 };
   const chart = $("chart");
   let chartParts = null;
+  // draw the empty chart with its grid lines
   function buildChart(epochs, hist) {
     chart.innerHTML = "";
     [0, 50, 100].forEach(p => {
@@ -323,6 +342,7 @@
       cursor: el("line", { class: "cursor", y1: CH.y0, y2: CH.y1 }, chart),
     };
   }
+  // draw the lines up to round `upto`
   function drawChart(hist, upto, trainTotal, testTotal) {
     const c = chartParts;
     const X = e => CH.x0 + (CH.x1 - CH.x0) * e / c.epochs;
@@ -334,7 +354,7 @@
     c.cursor.setAttribute("x1", X(upto)); c.cursor.setAttribute("x2", X(upto));
   }
 
-  // ---- test flowers -------------------------------------------------------------------
+  // ---- one dot for each test flower -------------------------------------------------------
   function buildDots(results) {
     $("dots").innerHTML = "";
     return results.map(r => {
@@ -346,10 +366,11 @@
     });
   }
 
-  // ---- training state -----------------------------------------------------------------
+  // ---- showing the training --------------------------------------------------------------
   let playId = 0;
   let skipNow = null;
 
+  // update the progress bar and the text while training runs
   function render(st) {
     const bar = st.epochs ? Math.min(100, (100 * st.epoch) / st.epochs) : 0;
     $("bar").style.width = `${st.phase === "done" ? 100 : bar}%`;
@@ -363,6 +384,7 @@
     }
   }
 
+  // training and replay are finished: re-enable the button and classify the first flower
   function finish(st) {
     trained = true;
     trainBtn.disabled = false;
@@ -373,6 +395,7 @@
     prepareClassifyView();
   }
 
+  // replay the training slowly (the chip itself needs only milliseconds). instant = skip the animation.
   function play(st, instant) {
     if (!Array.isArray(st.history) || !Array.isArray(st.test_results)) {
       trainBtn.disabled = false; trainBtn.textContent = trainLabel();
@@ -399,6 +422,7 @@
     if (st.matches === true) { b.textContent = "computed on FPGA · weights match the model"; b.className = "badge ok"; }
     else if (st.matches === false) { b.textContent = "computed on FPGA · MISMATCH with the model"; b.className = "badge bad"; }
 
+    // draw the network as it was at a given point in the training
     const showEpoch = (pos) => {
       const e = Math.min(E, Math.floor(pos));
       const net = TrainerMath.blend(hist[e], hist[Math.min(E, e + 1)], pos - e);
@@ -416,6 +440,7 @@
       $("testHits").innerHTML = pct(h.test_hits, st.test_total);
     };
 
+    // after training, show the 30 test flowers one by one as right or wrong
     const reveal = () => {
       if (id !== playId) return;
       markStep(2); title("Testing");
@@ -462,6 +487,7 @@
   }
   $("skipBtn").onclick = () => skipNow && skipNow();
 
+  // ask the server how training is going, and show it
   async function refresh() {
     try {
       const st = await api("/status");
@@ -484,8 +510,7 @@
   const trainBtn = $("trainBtn");
   const trainLabel = () => (info && info.backend === "fpga" ? "Train on the FPGA" : "Train (Python model)");
 
-  // Everything that belongs to the previous training goes, before a new one (or one that
-  // someone started on the board) is shown.
+  // clear everything left from the previous training before a new one starts
   function prepareTrainingView() {
     trainBtn.disabled = true;
     trainBtn.textContent = "Training…";
@@ -499,10 +524,11 @@
     note("");
   }
 
-  // A training the page did not start (the board's train button): the server noticed it and
-  // gives every training a run_id, so the page takes it over like its own.
+  // If someone starts training with the board's own button, the page notices (each training has a run number)
+  // and follows it as if it had started it itself.
   let knownRunId = 0;
   const seedText = seed => "0x" + seed.toString(16).toUpperCase().padStart(4, "0");
+  // check now and then whether a new training has started somewhere else
   async function watchRuns() {
     if (poll || trainBtn.disabled || !info || info.mode !== "training") return;
     let st;
@@ -526,6 +552,7 @@
   }
   setInterval(watchRuns, 500);
 
+  // the Train button: check the settings, then ask the server to start
   trainBtn.onclick = async () => {
     const seed = parseSeed(), epochs = parseEpochs();
     if (seed === null || epochs === null) { note("Seed: 1 to 65535 (or 0x0001 to 0xFFFF). Epochs: 1 to 500.", true); return; }
@@ -543,7 +570,8 @@
     poll = setInterval(refresh, 120);
   };
 
-  // ---- start up -----------------------------------------------------------------------
+  // ---- start up ---------------------------------------------------------------------------
+  // the first picture, before anything is trained
   function idleView() {
     markStep(-1);
     title("Ready");
@@ -554,6 +582,7 @@
     showInputs();
   }
 
+  // find out what the server is, and restore any training it already holds
   async function start() {
     idleView();
     try {

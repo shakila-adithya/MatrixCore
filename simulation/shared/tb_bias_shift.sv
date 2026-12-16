@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// Tests bias_shift. The expected value is worked out with plain integer maths, not a shift, so the check is independent.
+// Test for bias_shift. The expected answer is worked out with plain division instead of a shift, so the check is independent.
 module tb_bias_shift;
 
     reg  signed [31:0] accumulator;
@@ -11,6 +11,7 @@ module tb_bias_shift;
 
     bias_shift dut (.accumulator(accumulator), .bias(bias), .shift(shift), .result(result));
 
+    // divide and round down (towards minus infinity), which is what shifting right does
     function automatic longint floor_div(input longint value, input longint divisor);
         begin
             if (value >= 0) floor_div = value / divisor;
@@ -18,6 +19,7 @@ module tb_bias_shift;
         end
     endfunction
 
+    // give one set of inputs and make sure the result is what we expect
     task automatic check(input integer acc, input integer b, input integer s);
         longint expected;
         begin
@@ -35,6 +37,7 @@ module tb_bias_shift;
     integer s, i;
     initial begin
 
+        // hand-picked cases, including the very smallest and biggest numbers
         check(0, 0, 0);
         check(100, 0, 0);
         check(-100, 0, 0);
@@ -47,6 +50,7 @@ module tb_bias_shift;
         check(-2147483647 - 1, 0, 31);
         check(2147483647, -2147483647 - 1, 5);
 
+        // every shift amount from 0 to 31
         for (s = 0; s < 32; s = s + 1) begin
             check(12345, 0, s);
             check(-12345, 0, s);
@@ -54,6 +58,7 @@ module tb_bias_shift;
             check(-65000, -631, s);
         end
 
+        // then 3000 random cases
         for (i = 0; i < 3000; i = i + 1)
             check($urandom_range(0, 300000) - 150000, $urandom_range(0, 8000) - 4000, $urandom_range(0, 12));
 

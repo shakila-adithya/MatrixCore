@@ -1,13 +1,7 @@
 `timescale 1ns/1ps
 
-// Board top level: the FPGA trains the iris network by itself.
-//
-//   PC <-UART-> uart_rx / uart_tx <-> trainer_controller <-> trainer_core (learns)
-//                                                        <-> nn_inference_core (matrix engines)
-//
-// The PC can train, check progress, read the weights back, load the 8-bit network and classify.
-// The board's buttons and display (board_panel) work at the same time; the arbiters share the chip.
-// Pins and clock are in constraints/nexys_a7_100t.xdc.
+// The top of the whole design: it connects every part together and to the board's pins (see constraints/nexys_a7_100t.xdc).
+//   PC <-serial-> uart_rx / uart_tx <-> trainer_controller <-> trainer_core (learns) and nn_inference_core (matrix engines)
 module training_top #(
     parameter CLK_HZ = 100000000,
     parameter BAUD   = 115200
@@ -26,7 +20,7 @@ module training_top #(
 
     wire clk = CLK100MHZ;
 
-    // reset: asserts at once, releases in step with the clock
+    // reset: starts straight away when the button is pressed, and ends in time with the clock
     (* ASYNC_REG = "TRUE" *) reg [1:0] reset_pipe = 2'b11;
     always @(posedge clk or negedge CPU_RESETN) begin
         if (!CPU_RESETN)
@@ -43,7 +37,7 @@ module training_top #(
     wire       tx_start;
     wire [7:0] tx_data;
 
-    // UART
+    // the serial cable: one receiver and one sender
     uart_rx #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) receiver (
         .clk(clk), .reset(reset), .rx(UART_TXD_IN),
         .data(rx_data), .valid(rx_valid), .frame_error(rx_error)
@@ -85,7 +79,7 @@ module training_top #(
     wire [191:0] w2_flat;
     wire [95:0]  b2_flat;
 
-    // the trainer
+    // the trainer (the part that learns)
     trainer_core learner (
         .clk(clk), .reset(reset),
         .start_train(start_train), .seed(seed), .epochs(epochs),
@@ -107,7 +101,8 @@ module training_top #(
 
     wire [31:0]  nn_core_inputs;
     wire [1:0]   nn_core_engine;
-    // the 8-bit network on the matrix engines (weights come from the PC after training)
+    // the 8-bit network on the matrix engines (the PC loads its numbers after training)
+    // the arbiter lets the PC and the board buttons take turns using it
     core_arbiter nn_arbiter (
         .clk(clk), .reset(reset),
         .a_req(nn_req), .a_inputs(nn_inputs), .a_engine(nn_engine), .a_done(nn_done),
@@ -126,7 +121,7 @@ module training_top #(
         .hidden_raw(nn_hidden_raw), .scores(nn_scores), .decision(nn_decision)
     );
 
-    // the UART protocol
+    // reads the PC's commands and replies, and controls everything else
     trainer_controller #(.CLK_HZ(CLK_HZ)) controller (
         .clk(clk), .reset(reset),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_error(rx_error),
@@ -147,7 +142,7 @@ module training_top #(
         .status(ctl_status)
     );
 
-    // buttons and PC share the trainer
+    // lets the buttons and the PC take turns using the trainer
     trainer_arbiter trainer_share (
         .clk(clk), .reset(reset),
         .a_train(pc_train), .a_seed(pc_seed), .a_epochs(pc_epochs),
@@ -160,7 +155,7 @@ module training_top #(
         .train_started(train_started)
     );
 
-    // the panel only takes the answers to its own requests
+    // the buttons, switches and display on the board (it only shows answers to its own requests)
     wire        shown_valid = panel_classify_done | nn_panel_done;
     wire [1:0]  shown_decision = nn_panel_done ? nn_decision : class_decision;
     board_panel #(.CLK_HZ(CLK_HZ), .MODE(1)) panel (

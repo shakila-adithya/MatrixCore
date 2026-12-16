@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// Tests the MAC unit and the systolic cell.
+// Test for the MAC unit (multiply and add) and the systolic cell that contains it.
 module tb_mac_pe;
     reg clk=0; always #5 clk=~clk;
     reg reset=1,clear=0,av=0,bv=0;
@@ -10,6 +10,7 @@ module tb_mac_pe;
     wire signed [31:0] acc,mac_acc;
     mac_unit mac(clk,reset,clear,av&&bv,a,b,mac_acc);
     processing_element pe(clk,reset,clear,a,b,av,bv,ao,bo,avo,bvo,acc);
+    // apply one clock of inputs, then check the running total and that the cell passes its inputs on (or clears them)
     task automatic tick_check(input integer aa,bb,input bit va,vb,cl,input integer expected);
         begin
             @(negedge clk); a=aa; b=bb; av=va; bv=vb; clear=cl;
@@ -21,6 +22,7 @@ module tb_mac_pe;
     endtask
     initial begin
         repeat(2) @(negedge clk); reset=0;
+        // the total builds up: 15, then -13, then the extreme -128 x -128; an input that is not valid must not be added
         tick_check(3,5,1,1,0,15);
         tick_check(-4,7,1,1,0,-13);
         tick_check(-128,-128,1,1,0,16371);

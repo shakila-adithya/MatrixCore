@@ -1,9 +1,4 @@
-// Follows the board's own buttons: it polls /panel and turns every change into an event on window.
-//   board-flower  the measurements changed
-//   board-engine  the engine switch changed
-//   board-play    Play was pressed on the board
-//   board-train   a training was started on the board
-// With no board, /panel says available: false and the polling stops.
+// Watches the board's own buttons by asking the server, and turns each change into an event for the page.
 (function (root) {
   function PanelFollower(options = {}) {
     const fetchFn = options.fetch || (typeof fetch === "function" ? fetch.bind(root) : null);
@@ -11,6 +6,9 @@
     const interval = options.interval || 250;
     const self = { last: null, running: false, timer: null };
 
+    // one check: ask the server, compare with the last answer, and send an event for anything that changed:
+    // board-flower (measurements), board-engine (engine switch), board-play (classify pressed), board-train (training started)
+    // With no board the server says "not available" and the watching stops.
     self.tick = async function () {
       let p;
       try { p = await (await fetchFn("/panel")).json(); } catch (e) { return; }
@@ -27,6 +25,7 @@
       if (prev && prev.train_seq !== p.train_seq) emit("board-train", { seed: p.seed, epochs: p.epochs });
     };
 
+    // begin checking regularly
     self.start = function () {
       if (self.running) return;
       self.running = true;
@@ -43,6 +42,6 @@
 
   root.PanelFollower = PanelFollower;
   if (typeof module !== "undefined" && module.exports) module.exports = PanelFollower;
-  // The page's loader starts it once app.js and train.js are in place and listening.
+  // loader.js starts it once app.js and train.js are ready to listen.
   if (typeof document !== "undefined") root.panelFollower = PanelFollower();
 })(typeof window !== "undefined" ? window : globalThis);

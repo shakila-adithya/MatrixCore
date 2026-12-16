@@ -1,17 +1,7 @@
 `timescale 1ns/1ps
 
-// The 4 -> 4 -> 3 network on the matrix engines.
-//
-//   inputs -> layer 1 -> + bias, shift -> ReLU -> layer 2 -> + bias -> highest score = species
-//
-// One engine does both layers, one after the other. ENGINE 0, 1 or 2 builds that engine;
-// ENGINE 3 builds all three and engine_select picks one per run.
-// Pulse start while idle; done pulses when scores and decision are ready.
-// The cycles_* outputs count the clocks of the last run.
-//
-// Weights are written with wr_en / wr_index / wr_data (one 32-bit word each) while idle:
-//   0..3 W1 rows, 4..7 b1, 8 shift, 9..11 W2 rows, 12..14 b2.
-// They start at zero, so nothing works until the trainer has loaded them.
+// The whole neural network on the matrix engines: 4 flower measurements in, 1 of 3 species out.
+// Steps: layer 1 -> add bias and shift -> ReLU -> layer 2 -> add bias -> biggest score wins.
 module nn_inference_core #(
     parameter ENGINE = 2
 ) (
@@ -42,7 +32,8 @@ module nn_inference_core #(
     wire [127:0] layer2_weights;
     wire [95:0]  layer2_bias;
 
-    // weight registers, written by the trainer
+    // storage for the learned numbers (weights and biases). They start at zero until the trainer loads them.
+    // Index map for writing: 0-3 = W1 rows, 4-7 = b1, 8 = shift, 9-11 = W2 rows, 12-14 = b2.
     reg [127:0] w1;
     reg [127:0] b1;
     reg [4:0]   sh;
@@ -78,7 +69,8 @@ module nn_inference_core #(
     assign layer2_weights = w2;
     assign layer2_bias    = b2;
 
-    // a vector goes into column 0 of a 4x4 matrix, and comes back out of column 0
+    // The engines multiply 4x4 tables, but we only have a list of 4 numbers.
+    // So the list is placed in column 0 of a table, and read back from column 0 afterwards.
     function [127:0] vector_to_column;
         input [31:0] vector;
         integer row;
@@ -99,7 +91,7 @@ module nn_inference_core #(
         end
     endfunction
 
-    // the matrix engine(s) and what is fed to them
+    // the matrix engine(s), and the two tables fed into them
     reg  [127:0] engine_a;
     reg  [127:0] engine_b;
     wire         engine_start;
@@ -109,8 +101,10 @@ module nn_inference_core #(
 
     reg  [1:0]   chosen;
 
+    // ENGINE 0, 1 or 2 builds just that engine. ENGINE 3 builds all three and engine_select picks one.
     generate
         if (ENGINE == 3) begin : ALL_ENGINES
+            // build all three engines, but only start the chosen one and read its answer
             wire [3*512-1:0] c_all;
             wire [2:0]       done_all;
             wire [2:0]       busy_all;
@@ -138,7 +132,7 @@ module nn_inference_core #(
 
     assign engine_used = (ENGINE == 3) ? chosen : ENGINE;
 
-    // between the layers: bias and shift first, ReLU and clamp in the next state
+    // between the layers: add the bias and shrink (now), then ReLU and clamp (in the next step)
     wire [127:0] layer1_sums;
     wire [127:0] hidden_next;
     reg  [127:0] hidden_scaled;
@@ -162,7 +156,7 @@ module nn_inference_core #(
         end
     endgenerate
 
-    // layer 2 result plus bias gives the three scores
+    // layer 2 answer plus its bias gives one score for each species
     wire signed [31:0] new_score0 = $signed(engine_c[32*(4*0) +: 32]) + $signed(layer2_bias[0  +: 32]);
     wire signed [31:0] new_score1 = $signed(engine_c[32*(4*1) +: 32]) + $signed(layer2_bias[32 +: 32]);
     wire signed [31:0] new_score2 = $signed(engine_c[32*(4*2) +: 32]) + $signed(layer2_bias[64 +: 32]);
@@ -170,7 +164,7 @@ module nn_inference_core #(
     reg [95:0] scores_reg;
     reg [1:0]  decision_reg;
 
-    // the winner is picked from the stored scores (ties go to the lowest index)
+    // the winner is the biggest score (on a tie, the lower number wins)
     wire signed [31:0] stored_score0 = scores_reg[0  +: 32];
     wire signed [31:0] stored_score1 = scores_reg[32 +: 32];
     wire signed [31:0] stored_score2 = scores_reg[64 +: 32];
@@ -182,7 +176,8 @@ module nn_inference_core #(
     assign scores     = scores_reg;
     assign decision   = decision_reg;
 
-    // controller states
+    // the steps of the controller, in order:
+    // wait, run layer 1, wait for it, ReLU, run layer 2, wait for it, finish
     localparam IDLE     = 3'd0;
     localparam RUN_L1   = 3'd1;
     localparam WAIT_L1  = 3'd2;
@@ -214,6 +209,7 @@ module nn_inference_core #(
         end else begin
             done <= 1'b0;
 
+            // count clocks while working: in total, and for each layer
             if (state != IDLE)
                 cycles_total <= cycles_total + 1'b1;
             if (in_l1)
@@ -222,6 +218,7 @@ module nn_inference_core #(
                 cycles_l2 <= cycles_l2 + 1'b1;
 
             case (state)
+                // start: pick the engine, load layer 1 weights and the flower numbers
                 IDLE: begin
                     if (start) begin
                         chosen       <= (engine_select > 2'd2) ? 2'd2 : engine_select;
@@ -238,14 +235,14 @@ module nn_inference_core #(
 
                 WAIT_L1: begin
                     if (engine_done) begin
-                        // layer 1 done: keep the biased and shifted values
+                        // layer 1 finished: save the numbers after bias and shift
                         hidden_scaled <= hidden_next;
                         state         <= ACTIVATE;
                     end
                 end
 
                 ACTIVATE: begin
-                    // ReLU the hidden values and start layer 2
+                    // apply ReLU, then feed the result into layer 2
                     engine_a <= layer2_weights;
                     engine_b <= vector_to_column(hidden_activated);
                     state    <= RUN_L2;
@@ -255,11 +252,13 @@ module nn_inference_core #(
 
                 WAIT_L2: begin
                     if (engine_done) begin
+                        // layer 2 finished: save the three scores
                         scores_reg   <= {new_score2, new_score1, new_score0};
                         state        <= FINISH;
                     end
                 end
 
+                // pick the winner and tell the caller we are done
                 FINISH: begin
                     decision_reg <= new_class;
                     done  <= 1'b1;

@@ -1,10 +1,6 @@
 `timescale 1ns/1ps
 
-// 4x4 matrix multiplier (C = A x B) with the design picked by ENGINE:
-//   0 = sequential (one MAC, small and slow)
-//   1 = parallel   (one MAC per output, fast and big)
-//   2 = systolic   (cells pass data to neighbours)
-// All three give the same answer. Pulse start, wait for done.
+// Multiplies two 4x4 tables. ENGINE picks which design does the work, all three give the same answer.
 module matrix_engine #(
     parameter N      = 4,
     parameter ENGINE = 2
@@ -19,6 +15,7 @@ module matrix_engine #(
     output wire                 done
 );
 
+    // only the chosen engine is built: 0 = sequential (small, slow), 1 = parallel (big, fast), 2 = systolic (in between)
     generate
         if (ENGINE == 0) begin : SEQUENTIAL
             sequential_matrix_multiplier #(.N(N)) core (

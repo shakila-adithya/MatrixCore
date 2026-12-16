@@ -1,4 +1,4 @@
-"""Old standalone tool: 4x4 int8 matrix multiply on the CPU, with an optional UART client."""
+"""Older standalone tool: multiplies two 4x4 tables on the CPU, and can also send them to the board to compare."""
 import argparse
 import json
 import struct
@@ -6,11 +6,13 @@ import time
 from functools import reduce
 from operator import xor
 
-N = 4
+N = 4   # table size
+# example tables used when none are given
 A_DEFAULT = [[1,2,3,4],[-1,0,2,1],[0,1,0,1],[2,-2,1,0]]
 B_DEFAULT = [[2,-1,0,1],[1,2,1,0],[0,1,-2,1],[1,0,2,-1]]
 
 def validate(matrix):
+    # check it is a 4x4 table of whole numbers from -128 to 127, and return it as one flat list
     if not isinstance(matrix, list) or len(matrix) != N or any(not isinstance(row,list) or len(row)!=N for row in matrix):
         raise ValueError('Expected a 4x4 matrix')
     flat = [v for row in matrix for v in row]
@@ -19,17 +21,21 @@ def validate(matrix):
     return flat
 
 def reference(a,b):
+    # the correct answer, worked out on the CPU
     validate(a); validate(b)
     return [[sum(a[i][k]*b[k][j] for k in range(N)) for j in range(N)] for i in range(N)]
 
 def checksum(payload):
+    # XOR of all bytes, to spot damaged messages
     return reduce(xor,payload,0)
 
 def request(a,b):
+    # build the message for the board: start bytes, the 32 numbers, checksum
     payload = struct.pack('<32b',*(validate(a)+validate(b)))
     return b'\xA5\x5A'+payload+bytes([checksum(payload)])
 
 def decode(packet):
+    # check the board's reply and turn it back into a 4x4 table
     if len(packet)!=67 or packet[:2]!=b'\x5A\xA5':
         raise ValueError('Invalid response length or header')
     payload=packet[2:-1]
@@ -39,6 +45,7 @@ def decode(packet):
     return [list(vals[i:i+N]) for i in range(0,N*N,N)]
 
 def transact(port,a,b,baud=115200):
+    # send the tables to the board, wait for the reply and time it
     import serial
     with serial.Serial(port,baudrate=baud,timeout=0.1,write_timeout=2) as conn:
         conn.reset_input_buffer()
@@ -63,9 +70,10 @@ def main():
     if args.input:
         with open(args.input,encoding='utf-8') as f: data=json.load(f)
         a,b=data['A'],data['B']
-    expected=reference(a,b)
+    expected=reference(a,b)   # the CPU's answer
     print('A:',a,'\nB:',b,'\nCPU reference:',expected)
     result=expected
+    # with a board: get its answer and compare it with the CPU's
     if args.port:
         result,elapsed=transact(args.port,a,b)
         print('FPGA result:',result)
