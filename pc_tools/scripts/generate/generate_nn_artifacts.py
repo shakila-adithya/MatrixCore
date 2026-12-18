@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds every file that is made from the saved network: web/model.js, the Verilog lookup tables and the test vectors.
 
-    python scripts/generate/generate_nn_artifacts.py          write the files
-    python scripts/generate/generate_nn_artifacts.py --check  fail if any file is out of date"""
+    python pc_tools/scripts/generate/generate_nn_artifacts.py          write the files
+    python pc_tools/scripts/generate/generate_nn_artifacts.py --check  fail if any file is out of date"""
 import csv
 import json
 import math
@@ -10,15 +10,16 @@ import random
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'software' / 'inference'))
+ROOT = Path(__file__).resolve().parents[3]          # the project folder
+TOOLS = ROOT / 'pc_tools'                           # the PC-side programs
+sys.path.insert(0, str(TOOLS / 'software' / 'inference'))
 import run_inference as nc  # noqa: E402  the integer reference model
-sys.path.insert(0, str(ROOT / 'training' / 'fpga_trainer_model'))
+sys.path.insert(0, str(TOOLS / 'training' / 'fpga_trainer_model'))
 import fixed_point_trainer as fp
 
-MODEL_FILE = ROOT / 'software' / 'inference' / 'nn_model.json'
-IRIS_FILE = ROOT / 'training' / 'pc_trainer' / 'iris.csv'
-WEB_FILE = ROOT / 'web' / 'model.js'
+MODEL_FILE = TOOLS / 'software' / 'inference' / 'nn_model.json'
+IRIS_FILE = TOOLS / 'training' / 'pc_trainer' / 'iris.csv'
+WEB_FILE = TOOLS / 'web' / 'model.js'
 VECTORS_FILE = ROOT / 'simulation' / 'shared' / 'nn_vectors_pkg.sv'
 PANEL_ROM_FILE = ROOT / 'rtl' / 'shared' / 'panel' / 'panel_features_rom.v'
 TRAIN_ROM_FILE = ROOT / 'rtl' / 'training' / 'train_data_rom.v'
@@ -312,8 +313,8 @@ def main():
                  if not p.exists() or p.read_text(encoding='utf-8').replace('\r\n', '\n') != text]
         if stale:
             raise SystemExit('FAIL: out of date: ' + ', '.join(map(str, stale)) +
-                             '\nRun: python scripts/generate/generate_nn_artifacts.py')
-        print('PASS: generated files match software/inference/nn_model.json')
+                             '\nRun: python pc_tools/scripts/generate/generate_nn_artifacts.py')
+        print('PASS: generated files match pc_tools/software/inference/nn_model.json')
         return
     for path, text in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)

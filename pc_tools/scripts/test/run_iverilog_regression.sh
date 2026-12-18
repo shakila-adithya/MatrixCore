@@ -2,7 +2,7 @@
 # Runs everything: the matrix engine and UART testbenches, the small Python matrix check,
 # and then run_training_verification.sh.
 #
-#   bash scripts/test/run_iverilog_regression.sh
+#   bash pc_tools/scripts/test/run_iverilog_regression.sh
 set -euo pipefail
 
 SUITE=regression
@@ -26,8 +26,8 @@ run_test tb_uart_rx_advanced \
     "ALL UART RX ADVANCED TESTS PASSED: 528 valid frames, 4 framing errors, 2 false starts, 2 reset aborts"
 
 echo "Running Python matrix reference test"
-python3 software/matrix_only/matrixcore_host.py \
-    --input software/matrix_only/example.json --relu \
+python3 pc_tools/software/matrix_only/matrixcore_host.py \
+    --input pc_tools/software/matrix_only/example.json --relu \
     2>&1 | tee "$LOG/python_reference.log"
 
 grep -Fxq \
@@ -40,7 +40,7 @@ grep -Fxq \
 
 echo "PASS: Python reference and ReLU"
 
-bash scripts/test/run_training_verification.sh
+bash pc_tools/scripts/test/run_training_verification.sh
 
 echo "========================================"
 echo "ALL MATRIXCORE REGRESSION TESTS PASSED"

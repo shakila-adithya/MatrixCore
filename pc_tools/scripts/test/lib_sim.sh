@@ -3,7 +3,7 @@
 # run_test <testbench> <expected last line> compiles all rtl/ with that testbench in Icarus Verilog,
 # runs it, and checks that the expected line was printed.
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 for tool in iverilog vvp python3; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }

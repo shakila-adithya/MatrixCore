@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Main test script: checks the generated files, runs the six Verilog testbenches and all the Python tests.
 #
-#   bash scripts/test/run_training_verification.sh
+#   bash pc_tools/scripts/test/run_training_verification.sh
 set -euo pipefail
 
 SUITE=training
 source "$(dirname "$0")/lib_sim.sh"
 
-echo "Checking generated files against software/inference/nn_model.json"
-python3 scripts/generate/generate_nn_artifacts.py --check
+echo "Checking generated files against pc_tools/software/inference/nn_model.json"
+python3 pc_tools/scripts/generate/generate_nn_artifacts.py --check
 
 run_test tb_relu_clamp \
     "RELU CLAMP TESTS PASSED: 615 values"
@@ -31,15 +31,15 @@ run_test tb_training_uart \
 
 # Python tests
 echo "Running Python tests"
-python3 training/fpga_trainer_model/test_fixed_point_trainer.py 2>&1 | tee "$LOG/python_fixed_point_trainer.log"
+python3 pc_tools/training/fpga_trainer_model/test_fixed_point_trainer.py 2>&1 | tee "$LOG/python_fixed_point_trainer.log"
 grep -q "^OK" "$LOG/python_fixed_point_trainer.log"
-python3 training/fpga_trainer_model/test_quantise_for_inference.py 2>&1 | tee "$LOG/python_quantise.log"
+python3 pc_tools/training/fpga_trainer_model/test_quantise_for_inference.py 2>&1 | tee "$LOG/python_quantise.log"
 grep -q "^OK" "$LOG/python_quantise.log"
-(cd software/inference && python3 test_run_inference.py) 2>&1 | tee "$LOG/python_run_inference.log"
+(cd pc_tools/software/inference && python3 test_run_inference.py) 2>&1 | tee "$LOG/python_run_inference.log"
 grep -q "^OK" "$LOG/python_run_inference.log"
-python3 software/training/test_train_on_fpga.py 2>&1 | tee "$LOG/python_train_on_fpga.log"
+python3 pc_tools/software/training/test_train_on_fpga.py 2>&1 | tee "$LOG/python_train_on_fpga.log"
 grep -q "^OK" "$LOG/python_train_on_fpga.log"
-python3 software/training/test_training_server.py 2>&1 | tee "$LOG/python_training_server.log"
+python3 pc_tools/software/training/test_training_server.py 2>&1 | tee "$LOG/python_training_server.log"
 grep -q "^OK" "$LOG/python_training_server.log"
 
 echo "========================================"

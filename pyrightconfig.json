@@ -1,8 +1,8 @@
 {
   "extraPaths": [
-    "software/inference",
-    "training/fpga_trainer_model",
-    "training/pc_trainer",
-    "software/training"
+    "pc_tools/software/inference",
+    "pc_tools/training/fpga_trainer_model",
+    "pc_tools/training/pc_trainer",
+    "pc_tools/software/training"
   ]
 }
