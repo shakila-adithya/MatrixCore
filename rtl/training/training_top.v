@@ -109,7 +109,7 @@ module training_top #(
         .core_start(nn_start), .core_inputs(nn_core_inputs), .core_engine(nn_core_engine)
     );
 
-    nn_inference_core #(.ENGINE(3)) matrix_network (
+    nn_inference_core matrix_network (
         .clk(clk), .reset(reset),
         .start(nn_start), .inputs(nn_core_inputs), .engine_select(nn_core_engine),
         .wr_en(nn_wr_en), .wr_index(nn_wr_index), .wr_data(nn_wr_data),

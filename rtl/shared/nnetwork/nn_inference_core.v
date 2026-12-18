@@ -2,12 +2,12 @@
 
 // The whole neural network on the matrix engines: 4 flower measurements in, 1 of 3 species out.
 // Steps: layer 1 -> add bias and shift -> ReLU -> layer 2 -> add bias -> biggest score wins.
-module nn_inference_core #(parameter ENGINE = 2) (
+module nn_inference_core (
     input  wire         clk,
     input  wire         reset,
     input  wire         start,           // run one flower
     input  wire [31:0]  inputs,          // the 4 flower measurements (8 bits each)
-    input  wire [1:0]   engine_select,   // which engine to use (only when ENGINE = 3)
+    input  wire [1:0]   engine_select,   // which of the 3 matrix designs to use: 0, 1 or 2
     input  wire         wr_en,           // load one learned number
     input  wire [3:0]   wr_index,
     input  wire [31:0]  wr_data,
@@ -49,30 +49,22 @@ module nn_inference_core #(parameter ENGINE = 2) (
     wire         mult_start, mult_done;
     reg  [1:0]   pick;                // which of the 3 designs (0, 1, 2) this run uses
 
+    // all three multipliers are built; only the picked one is started and its answer is read
+    wire [511:0] all_answers [0:2];
+    wire [2:0]   all_done;
+    genvar e;
     generate
-        if (ENGINE == 3) begin : ALL_ENGINES
-            // build all three engines, start only the picked one and read its answer
-            wire [511:0] c_all [0:2];
-            wire [2:0]   done_all;
-            genvar e;
-            for (e = 0; e < 3; e = e + 1) begin : ENGINE_COPY
-                matrix_engine #(.N(4), .ENGINE(e)) mult (
-                    .clk(clk), .reset(reset), .start(mult_start && pick == e),
-                    .matrix_a(weights), .matrix_b(values),
-                    .matrix_c(c_all[e]), .busy(), .done(done_all[e]));
-            end
-            assign answer    = c_all[pick];
-            assign mult_done = done_all[pick];
-        end else begin : ONE_ENGINE
-            // build just the one engine
-            matrix_engine #(.N(4), .ENGINE(ENGINE)) mult (
-                .clk(clk), .reset(reset), .start(mult_start),
+        for (e = 0; e < 3; e = e + 1) begin : MULT
+            matrix_engine #(.N(4), .ENGINE(e)) mult (
+                .clk(clk), .reset(reset), .start(mult_start && pick == e),
                 .matrix_a(weights), .matrix_b(values),
-                .matrix_c(answer), .busy(), .done(mult_done));
+                .matrix_c(all_answers[e]), .busy(), .done(all_done[e]));
         end
     endgenerate
+    assign answer    = all_answers[pick];
+    assign mult_done = all_done[pick];
 
-    assign engine_used = (ENGINE == 3) ? pick : ENGINE;
+    assign engine_used = pick;
 
     // the answer is in column 0 of the answer table: one 32-bit number per row
     wire [31:0] c0 = answer[31:0];

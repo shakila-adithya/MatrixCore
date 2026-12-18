@@ -224,7 +224,7 @@ module tb_training_uart;
     wire [15:0] ref_total, ref_l1, ref_l2;
     wire [127:0] ref_hidden;
     wire [95:0]  ref_scores;
-    nn_inference_core #(.ENGINE(3)) reference_core (
+    nn_inference_core reference_core (
         .clk(clk), .reset(!resetn), .start(ref_start), .inputs(ref_inputs), .engine_select(ref_engine),
         .wr_en(ref_wr_en), .wr_index(ref_wr_index), .wr_data(ref_wr_data),
         .engine_used(ref_used), .cycles_total(ref_total), .cycles_l1(ref_l1), .cycles_l2(ref_l2),

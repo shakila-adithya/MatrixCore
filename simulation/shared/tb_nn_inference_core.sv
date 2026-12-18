@@ -24,8 +24,8 @@ module nn_core_check #(
     wire [95:0]  scores;
     wire [1:0]   decision;
 
-    nn_inference_core #(.ENGINE(ENGINE)) dut (
-        .clk(clk), .reset(reset), .start(start), .inputs(inputs), .engine_select(2'd0),
+    nn_inference_core dut (
+        .clk(clk), .reset(reset), .start(start), .inputs(inputs), .engine_select(ENGINE[1:0]),
         .wr_en(wr_en), .wr_index(wr_index), .wr_data(wr_data),
         .engine_used(engine_used),
         .cycles_total(cycles_total), .cycles_l1(cycles_l1), .cycles_l2(cycles_l2),
@@ -126,7 +126,7 @@ module nn_core_all_check (
     wire [95:0]  scores;
     wire [1:0]   decision;
 
-    nn_inference_core #(.ENGINE(3)) dut (
+    nn_inference_core dut (
         .clk(clk), .reset(reset), .start(start), .inputs(inputs), .engine_select(select),
         .wr_en(wr_en), .wr_index(wr_index), .wr_data(wr_data),
         .engine_used(engine_used),
