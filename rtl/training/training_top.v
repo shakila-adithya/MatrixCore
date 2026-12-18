@@ -61,7 +61,6 @@ module training_top #(
     wire [31:0]  panel_x;
     wire [1:0]   panel_engine;
     wire         panel_use_engines, panel_run;
-    wire [127:0] panel_state;
     wire         training_active;
     wire [2:0]   ctl_status;
     wire         nn_loaded;
@@ -137,7 +136,7 @@ module training_top #(
         .nn_done(nn_done), .nn_hidden_raw(nn_hidden_raw), .nn_scores(nn_scores),
         .nn_decision(nn_decision), .nn_engine_used(nn_engine_used),
         .nn_cycles_total(nn_cycles_total), .nn_cycles_l1(nn_cycles_l1), .nn_cycles_l2(nn_cycles_l2),
-        .core_train_started(train_started), .panel_state(panel_state), .nn_loaded(nn_loaded),
+        .core_train_started(train_started), .nn_loaded(nn_loaded),
         .status(ctl_status)
     );
 
@@ -157,16 +156,14 @@ module training_top #(
     // the buttons, switches and display on the board (it only shows answers to its own requests)
     wire        shown_valid = panel_classify_done | nn_panel_done;
     wire [1:0]  shown_decision = nn_panel_done ? nn_decision : class_decision;
-    board_panel #(.CLK_HZ(CLK_HZ), .MODE(1)) panel (
+    board_panel #(.CLK_HZ(CLK_HZ)) panel (
         .clk(clk), .reset(reset),
         .btn_c(BTNC), .btn_u(BTNU), .btn_d(BTND), .btn_l(BTNL), .btn_r(BTNR), .sw(SW),
         .x(panel_x), .engine(panel_engine), .run_req(panel_run),
         .train_req(panel_train), .train_seed(panel_seed), .train_epochs(panel_epochs),
         .use_engines(panel_use_engines),
         .result_valid(shown_valid), .result_decision(shown_decision),
-        .result_has_cycles(nn_panel_done), .result_cycles(nn_cycles_total), .result_engine(nn_engine_used),
         .train_busy(training_active), .train_done(train_finished), .engines_loaded(nn_loaded),
-        .state_out(panel_state),
         .seg_n(SEG), .dp_n(DP), .an_n(AN), .led(LED)
     );
 

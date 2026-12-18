@@ -12,8 +12,8 @@ module trainer_controller #(parameter CLK_HZ = 100000000) (
     input  wire core_busy, core_train_finished, core_train_started, core_classify_done,
     input  wire [15:0] core_epoch, input wire [7:0] core_train_hits, core_test_hits,
     input  wire [95:0] core_class_scores, input wire [1:0] core_class_decision, input wire [671:0] core_network,
-    // matrix engine and panel connections: not used in this simple version
-    input  wire [127:0] panel_state, nn_hidden_raw, input wire [95:0] nn_scores, input wire nn_done,
+    // matrix engine connections: not used in this simple version
+    input  wire [127:0] nn_hidden_raw, input wire [95:0] nn_scores, input wire nn_done,
     input  wire [1:0] nn_decision, nn_engine_used, input wire [15:0] nn_cycles_total, nn_cycles_l1, nn_cycles_l2,
     output wire nn_loaded, nn_wr_en, nn_start, output wire [3:0] nn_wr_index, output wire [1:0] nn_engine,
     output wire [31:0] nn_wr_data, nn_inputs, output wire [2:0] status
