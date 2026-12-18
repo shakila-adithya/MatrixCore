@@ -62,7 +62,6 @@ module training_top #(
     wire [1:0]   panel_engine;
     wire         panel_use_engines, panel_run;
     wire [127:0] panel_state;
-    wire [15:0]  epochs_total;
     wire         training_active;
     wire [2:0]   ctl_status;
     wire         nn_loaded;
@@ -84,7 +83,7 @@ module training_top #(
         .clk(clk), .reset(reset),
         .start_train(start_train), .seed(seed), .epochs(epochs),
         .start_classify(start_classify), .classify_x(classify_x),
-        .busy(core_busy), .epoch_done(), .epoch(epoch), .epochs_total(epochs_total), .training_active(training_active),
+        .busy(core_busy), .epoch_done(), .epoch(epoch), .training_active(training_active),
         .train_finished(train_finished), .train_hits(train_hits), .test_hits(test_hits),
         .classify_done(classify_done), .class_scores(class_scores), .class_decision(class_decision),
         .w1_flat(w1_flat), .b1_flat(b1_flat), .w2_flat(w2_flat), .b2_flat(b2_flat)
