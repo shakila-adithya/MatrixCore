@@ -10,7 +10,7 @@ module uart_tx #(parameter CLK_HZ=100000000, BAUD=115200)(
     integer count;           // counts ticks inside the current bit
     reg [3:0] bit_index;     // which bit we are sending
     // while busy send the current bit, otherwise the line stays high (idle)
-    assign tx=busy?shift[bit_index]:1'b1;
+    assign tx=busy?shift[bit_index]:1'b1;   //UART communication line stays HIGH when idle
     always @(posedge clk) begin
         if(reset) begin busy<=0; shift<=10'h3ff; count<=0; bit_index<=0; end
         else if(!busy) begin

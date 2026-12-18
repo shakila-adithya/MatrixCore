@@ -4,7 +4,7 @@
 module uart_rx #(parameter CLK_HZ=100000000, BAUD=115200)(
     input wire clk,reset,rx, output reg [7:0] data,output reg valid,frame_error);
     // how many clock ticks one bit lasts
-    localparam CPB=(CLK_HZ+BAUD/2)/BAUD;
+    localparam CPB=(CLK_HZ+BAUD/2)/BAUD;  //clock cycles per bit
     // the steps: wait, check the start bit, read 8 bits, check the stop bit
     localparam IDLE=0,START=1,BITS=2,STOP=3;
     (* ASYNC_REG="TRUE" *) reg [1:0] sync;
@@ -13,7 +13,7 @@ module uart_rx #(parameter CLK_HZ=100000000, BAUD=115200)(
     reg [2:0] bit_index;     // which of the 8 bits we are reading
     reg [7:0] shift;         // the byte being built
     // the rx pin changes at any time, so pass it through two registers to make it safe
-    always @(posedge clk) begin
+    always @(posedge clk) begin         //synchrnize incoming data
         if(reset) sync<=2'b11; else sync<={sync[0],rx};
     end
     always @(posedge clk) begin

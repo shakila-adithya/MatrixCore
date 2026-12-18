@@ -1,17 +1,16 @@
 # Pin and clock constraints for the Nexys A7-100T (same pins as Digilent's master file).
-#
-# The buttons, switches, reset and UART input are not synchronous to the clock; inside the design they
-# go through two flip-flops, so the paths from those pins are not timed. The outputs (LEDs, display,
-# UART transmit) are slow signals with no timing relation to the clock, so they are not timed either.
+
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 # clock, reset and UART
 set_property -dict {PACKAGE_PIN E3 IOSTANDARD LVCMOS33} [get_ports CLK100MHZ]
 create_clock -name sys_clk -period 10.000 [get_ports CLK100MHZ]
+
 set_property -dict {PACKAGE_PIN C12 IOSTANDARD LVCMOS33} [get_ports CPU_RESETN]
+
 set_property -dict {PACKAGE_PIN C4 IOSTANDARD LVCMOS33} [get_ports UART_TXD_IN]
 set_property -dict {PACKAGE_PIN D4 IOSTANDARD LVCMOS33} [get_ports UART_RXD_OUT]
-# untimed pins (see the top of the file)
+
 set_false_path -from [get_ports {CPU_RESETN UART_TXD_IN BTNC BTNU BTND BTNL BTNR SW[*]}]
 set_false_path -to [get_ports {UART_RXD_OUT LED[*] SEG[*] DP AN[*]}]
 
